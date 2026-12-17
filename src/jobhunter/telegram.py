@@ -35,6 +35,9 @@ ACK = {
     "bare": "⏳ Başlıkla hazırlanıyor",
     "redo": "🔁 Yeniden hazırlanıyor",
 }
+LATER_STAGES = {JobStatus.ASSESSMENT.value, JobStatus.INTERVIEW.value, JobStatus.OFFER.value, JobStatus.REJECTED.value}
+# Shown in Telegram's "/" menu.
+BOT_COMMANDS = [{"command": "basvurular", "description": "Başvurularının durumu"}]
 CAPTION_LIMIT = 1024
 MESSAGE_LIMIT = 4096
 
@@ -43,7 +46,7 @@ MESSAGE_LIMIT = 4096
 class Event:
     """Something you did in Telegram: pressed a button, or sent text (e.g. a pasted posting)."""
 
-    kind: str  # "button" | "text"
+    kind: str  # "button" | "text" | "command" (e.g. /basvurular)
     action: str = ""
     job_id: int = 0
     text: str = ""
@@ -136,7 +139,9 @@ def handle_updates(tg: Telegram, db: Database, timeout: int = 0) -> list[Event]:
                 log.warning("Ignoring message from unknown chat")
                 continue
             text = (msg.get("text") or "").strip()
-            if text and not text.startswith("/"):
+            if text.startswith("/"):
+                events.append(Event(kind="command", text=text.split()[0].split("@")[0].lower()))
+            elif text:
                 reply_to = (msg.get("reply_to_message") or {}).get("message_id")
                 events.append(Event(kind="text", text=text, reply_to=reply_to))
             continue
@@ -151,6 +156,9 @@ def handle_updates(tg: Telegram, db: Database, timeout: int = 0) -> list[Event]:
         if action not in ACTIONS or not job_id.isdigit() or db.get_job(int(job_id)) is None:
             continue
         status = ACTIONS[action]
+        current = db.get_job(int(job_id))["status"]
+        if status == JobStatus.APPLIED and current in LATER_STAGES:
+            status = None  # a company email already moved it further; ✅ must not move it back
         if status is not None:
             db.set_status(int(job_id), status)
         events.append(Event(kind="button", action=action, job_id=int(job_id)))

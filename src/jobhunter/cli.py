@@ -11,7 +11,7 @@ from jobhunter.config import Settings, load_settings
 from jobhunter.db import Database, score_from_row
 from jobhunter.pipeline import Pipeline
 from jobhunter.sources import ats, gmail_alerts
-from jobhunter.telegram import Telegram, find_chat_ids
+from jobhunter.telegram import BOT_COMMANDS, Telegram, find_chat_ids
 
 
 def _telegram(settings: Settings, require_chat: bool = True) -> Telegram | None:
@@ -38,10 +38,22 @@ def cmd_bot(args, settings: Settings, db: Database) -> int:
         print("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env first.")
         return 1
     pipeline = Pipeline(settings, db, telegram=tg)
+    try:
+        tg.call("setMyCommands", commands=BOT_COMMANDS)
+    except Exception as exc:
+        logging.debug("Could not set bot commands: %s", exc)
     pipeline.applications.prepare_pending()
+    tracking = settings.section("tracking")
+    every = 60 * float(tracking.get("check_every_minutes", 30)) if tracking.get("enabled", True) else None
+    last_check = 0.0
     print("Listening for Telegram buttons and messages (Ctrl+C to stop)...")
+    if every:
+        print(f"Checking Gmail for replies every {every / 60:g} minutes.")
     while True:
         try:
+            if every and time.monotonic() - last_check >= every:
+                last_check = time.monotonic()
+                pipeline.track_replies()
             n = pipeline.sync_decisions(timeout=30)
             if n:
                 print(f"Handled {n} event(s).")
@@ -59,6 +71,25 @@ def cmd_tailor(args, settings: Settings, db: Database) -> int:
     tg = _telegram(settings) if args.send else None
     pdf = Pipeline(settings, db, telegram=tg).applications.prepare(args.job_id)
     return 0 if pdf else 1
+
+
+def cmd_track(args, settings: Settings, db: Database) -> int:
+    tg = _telegram(settings) if args.send else None
+    pipeline = Pipeline(settings, db, telegram=tg)
+    pipeline.track_replies()
+    print(f"\nBaşvurularla ilgili yeni mail: {pipeline.report.replies}")
+    if pipeline.report.errors:
+        print("Hatalar: " + "; ".join(pipeline.report.errors))
+        return 1
+    return 0
+
+
+def cmd_applications(args, settings: Settings, db: Database) -> int:
+    from jobhunter.tracking import ReplyTracker
+
+    report = ReplyTracker(settings, db, llm=None).status_report()
+    print(report.replace("<b>", "").replace("</b>", "").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">"))
+    return 0
 
 
 def cmd_gmail_auth(args, settings: Settings, db: Database) -> int:
@@ -131,6 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("job_id", type=int)
     t.add_argument("--send", action="store_true", help="deliver to Telegram instead of only saving files")
     t.set_defaults(func=cmd_tailor)
+
+    tr = sub.add_parser("track", help="check Gmail now for replies about your applications")
+    tr.add_argument("--send", action="store_true", help="send the updates to Telegram (default: print only)")
+    tr.set_defaults(func=cmd_track)
+    sub.add_parser("applications", help="your applications by stage").set_defaults(func=cmd_applications)
 
     sub.add_parser("gmail-auth", help="connect Gmail (read-only), one time").set_defaults(func=cmd_gmail_auth)
     sub.add_parser("telegram-setup", help="find your Telegram chat id").set_defaults(func=cmd_telegram_setup)

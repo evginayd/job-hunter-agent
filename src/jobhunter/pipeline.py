@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import anthropic
 import httpx
@@ -18,6 +19,7 @@ from jobhunter.profile import load_profile, render_profile
 from jobhunter.scoring import build_system_prompt, score_job
 from jobhunter.sources import ats, gmail_alerts
 from jobhunter.telegram import Telegram, format_job, handle_updates, send_digest
+from jobhunter.tracking import ReplyTracker
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +33,7 @@ class RunReport:
     scored: int = 0
     digest_sent: int = 0
     decisions_recorded: int = 0
+    replies: int = 0
     errors: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
 
@@ -39,6 +42,7 @@ class RunReport:
             f"Toplanan ilan: {self.collected} (yeni: {self.new})",
             f"Ön filtrede elenen: {self.filtered_out} · puanlanan: {self.scored}",
             f"Özete giren: {self.digest_sent} · kaydedilen karar: {self.decisions_recorded}",
+            f"Başvurularla ilgili yeni mail: {self.replies}",
             f"Bu çalıştırmanın API maliyeti: ${self.cost_usd:.4f}",
         ]
         if self.errors:
@@ -54,6 +58,7 @@ class Pipeline:
         self.telegram = telegram
         self.report = RunReport()
         self.applications = ApplicationService(settings, db, self.llm, telegram)
+        self.tracker = ReplyTracker(settings, db, self.llm, telegram)
 
     # --- steps -------------------------------------------------------------
     def _store(self, jobs: list[Job]) -> None:
@@ -75,13 +80,7 @@ class Pipeline:
                 self.settings.secrets_dir, cfg.get("query", ""), int(cfg.get("max_messages", 40)), self.db.email_processed
             )
         except gmail_alerts.GmailAuthExpired as exc:
-            log.error("Gmail permission expired: %s", exc)
-            self.report.errors.append("gmail: izin süresi doldu")
-            self.alert(
-                "⚠️ <b>Gmail izni süresi doldu</b>\n"
-                "İş alarmı mailleri okunamıyor. Yenilemek için proje klasöründe çalıştır:\n"
-                "<code>.venv\\Scripts\\python -m jobhunter gmail-auth</code>"
-            )
+            self.gmail_expired(exc)
             return
         except Exception as exc:
             log.warning("Gmail fetch failed: %s", exc)
@@ -101,6 +100,33 @@ class Pipeline:
             self._store(jobs)
             self.db.mark_email_processed(email.message_id, len(jobs))
             log.info("  %-45.45s -> %d jobs", email.subject, len(jobs))
+
+    def gmail_expired(self, exc: Exception) -> None:
+        log.error("Gmail permission expired: %s", exc)
+        if "gmail: izin süresi doldu" not in self.report.errors:
+            self.report.errors.append("gmail: izin süresi doldu")
+        today = datetime.now().date().isoformat()
+        if self.db.get_meta("gmail_expired_alerted") == today:  # once a day is enough
+            return
+        self.db.set_meta("gmail_expired_alerted", today)
+        self.alert(
+            "⚠️ <b>Gmail izni süresi doldu</b>\n"
+            "İş alarmları ve şirketlerden gelen cevaplar okunamıyor. Yenilemek için proje klasöründe çalıştır:\n"
+            "<code>.venv\\Scripts\\python -m jobhunter gmail-auth</code>"
+        )
+
+    def track_replies(self) -> None:
+        """Company emails about your applications -> status updates + Telegram messages."""
+        try:
+            self.report.replies += len(self.tracker.run())
+        except gmail_alerts.GmailAuthExpired as exc:
+            self.gmail_expired(exc)
+        except (anthropic.APIError, LLMNotConfigured) as exc:  # emails stay unprocessed, retried next time
+            self.report.errors.append(f"tracking: {exc}")
+            log.error("Claude API error during reply tracking, stopping: %s", exc)
+        except Exception as exc:
+            log.warning("Reply tracking failed: %s", exc)
+            self.report.errors.append(f"tracking: {exc}")
 
     def prefilter_new(self) -> None:
         cfg = self.settings.section("prefilter")
@@ -189,6 +215,12 @@ class Pipeline:
             return 0
         self.report.decisions_recorded += sum(1 for e in events if e.kind == "button")
         self.applications.handle(events)
+        for event in events:
+            if event.kind == "command" and event.text in ("/basvurular", "/durum"):
+                self.alert(self.tracker.status_report())
+            elif event.kind == "command" and event.text == "/start":
+                self.alert("Merhaba! Günlük iş özetini ve başvuru güncellemelerini buradan göndereceğim. "
+                           "Başvurularının durumunu görmek için /basvurular yaz.")
         return len(events)
 
     # --- full run ----------------------------------------------------------
@@ -203,6 +235,9 @@ class Pipeline:
         if use_gmail:
             log.info("Collecting from Gmail job alerts...")
             self.collect_gmail()
+            if self.settings.section("tracking").get("enabled", True):
+                log.info("Checking Gmail for replies about your applications...")
+                self.track_replies()
         self.prefilter_new()
         self.enrich_candidates()
         log.info("Scoring candidates...")

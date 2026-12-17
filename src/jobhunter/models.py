@@ -55,6 +55,11 @@ class JobStatus(str, Enum):
     READY = "ready"  # tailored CV + cover letter sent to you
     SKIPPED = "skipped"
     APPLIED = "applied"
+    # Set from the company's emails (reply tracking).
+    ASSESSMENT = "assessment"  # test / case study
+    INTERVIEW = "interview"
+    OFFER = "offer"
+    REJECTED = "rejected"
 
 
 # --- LLM output schemas ------------------------------------------------------

@@ -85,6 +85,23 @@ Butonlara bastığında hemen yanıt alman için bot açık olmalı:
 
 Bot açık değilse basışların bir sonraki `run` çalıştırmasında işlenir (Telegram 24 saat saklar).
 
+## 5c. Başvuru sonrası: şirket cevaplarının takibi
+
+Ajan aynı Gmail bağlantısıyla (sadece okuma) gelen kutundaki şirket cevaplarını izler: başvuru alındı, başvurun görüntülendi, test/ödev, mülakat daveti, teklif, olumsuz dönüş, belge isteği, işe alımcı mesajı.
+
+- Sadece işe alımla ilgili görünen mailler (başvurduğun şirketlerin adı, "başvuru", "mülakat", "interview" gibi kelimeler) Claude'a gönderilir. Diğer maillerin hiçbir yere gitmez.
+- Mail doğru başvuruyla eşleştirilir ve başvurunun durumu güncellenir. Durum sadece ileri gider: başvuruldu → test → mülakat → teklif ya da olumsuz.
+- LinkedIn Easy Apply gibi bu aracın dışında yaptığın başvurular, onay mailinden otomatik olarak listeye eklenir.
+- Test, mülakat ve teklif mailleri Telegram'a tek tek gelir: ne yapman gerektiği, son tarih ve "📧 Maili aç" butonu ile. "Başvurun alındı" gibi mailler tek bir mesajda toplanır.
+- Telegram'da **/basvurular** yaz: tüm başvuruların aşamalarına göre listelenir; 14 gündür cevap gelmeyenler işaretlenir.
+- Ajan asla senin adına mail göndermez.
+
+Günlük `run` cevapları bir kez kontrol eder. `bot` açıksa 30 dakikada bir kontrol eder (`config\settings.yaml` → `tracking.check_every_minutes`). Elle kontrol etmek için:
+
+```powershell
+.venv\Scripts\python -m jobhunter track --send
+```
+
 ## 6. Şirket ekle
 
 Bir şirketin kariyer sayfası `jobs.lever.co/xyz`, `boards.greenhouse.io/xyz`, `jobs.ashbyhq.com/xyz` gibi bir adresteyse şu komutu çalıştır:

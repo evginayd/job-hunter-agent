@@ -13,6 +13,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from email.utils import parseaddr
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -98,6 +99,8 @@ class AlertEmail:
     subject: str
     html: str
     text: str
+    thread_id: str = ""
+    received_at: str = ""  # ISO time Gmail received it (UTC)
 
 
 def _decode(data: str) -> str:
@@ -124,12 +127,17 @@ def _walk_parts(payload: dict) -> tuple[str, str]:
 def parse_message(msg: dict) -> AlertEmail:
     headers = {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
     html, text = _walk_parts(msg.get("payload", {}))
+    received = ""
+    if str(msg.get("internalDate", "")).isdigit():
+        received = datetime.fromtimestamp(int(msg["internalDate"]) / 1000, tz=timezone.utc).isoformat(timespec="seconds")
     return AlertEmail(
         message_id=msg["id"],
         sender=headers.get("from", ""),
         subject=headers.get("subject", ""),
         html=html,
         text=text,
+        thread_id=msg.get("threadId", ""),
+        received_at=received,
     )
 
 
@@ -208,12 +216,13 @@ def extract_jobs(llm: LLM, model: str, email: AlertEmail) -> list[Job]:
 
 # --- fetch --------------------------------------------------------------------
 
-def fetch_alert_emails(secrets_dir: Path, query: str, max_messages: int, already_processed) -> list[AlertEmail]:
-    """Unprocessed alert emails matching `query`. Returns [] if Gmail is not set up."""
+def fetch_emails(secrets_dir: Path, query: str, max_messages: int, skip) -> list[AlertEmail] | None:
+    """Emails matching a Gmail search, minus those `skip(message_id)` says were handled.
+
+    Returns None if Gmail is not connected. Read-only."""
     creds = load_credentials(secrets_dir)
     if creds is None:
-        log.info("Gmail not connected (run `jobhunter gmail-auth`); skipping email alerts.")
-        return []
+        return None
     from google.auth.exceptions import RefreshError
     from googleapiclient.discovery import build
 
@@ -222,11 +231,20 @@ def fetch_alert_emails(secrets_dir: Path, query: str, max_messages: int, already
     try:
         resp = service.users().messages().list(userId="me", q=query, maxResults=max_messages).execute()
         for ref in resp.get("messages", []):
-            if already_processed(ref["id"]):
+            if skip(ref["id"]):
                 continue
             msg = service.users().messages().get(userId="me", id=ref["id"], format="full").execute()
             emails.append(parse_message(msg))
     except RefreshError as exc:  # token expired between loading and use
         raise GmailAuthExpired(str(exc)) from exc
+    return emails
+
+
+def fetch_alert_emails(secrets_dir: Path, query: str, max_messages: int, already_processed) -> list[AlertEmail]:
+    """Unprocessed alert emails matching `query`. Returns [] if Gmail is not set up."""
+    emails = fetch_emails(secrets_dir, query, max_messages, already_processed)
+    if emails is None:
+        log.info("Gmail not connected (run `jobhunter gmail-auth`); skipping email alerts.")
+        return []
     log.info("Gmail: %d new alert emails", len(emails))
     return emails

@@ -111,3 +111,14 @@ tailoring:
   check_model: claude-haiku-5-5   # the fact-checker
   max_per_day: 8                  # cost guard; extra 👍 jobs wait for the next day
   browser: auto                   # Edge/Chrome used to print the PDF; or a full path
+
+tracking:
+  # Replies from companies (confirmation, test, interview, offer, rejection) found in Gmail.
+  # Read-only. Only emails that look like hiring mail are sent to the model; nothing is ever sent
+  # from your mailbox. The first run looks back 14 days; afterwards only new emails are read.
+  enabled: true
+  query: newer_than:14d -from:me -category:promotions -from:jobalerts-noreply@linkedin.com
+  max_messages: 100
+  model: claude-haiku-5-5
+  effort: medium
+  check_every_minutes: 30   # how often `jobhunter bot` checks; the daily run always checks once

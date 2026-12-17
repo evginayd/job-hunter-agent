@@ -65,6 +65,24 @@ CREATE TABLE IF NOT EXISTS applications (
     updated_at  TEXT NOT NULL
 );
 
+-- Every inbox email the reply tracker looked at. related=0: not about an application
+-- (sender and subject are not kept for those).
+CREATE TABLE IF NOT EXISTS email_events (
+    message_id   TEXT PRIMARY KEY,
+    thread_id    TEXT,
+    received_at  TEXT,
+    related      INTEGER NOT NULL,
+    kind         TEXT,
+    job_id       INTEGER REFERENCES jobs(id),
+    sender       TEXT,
+    subject      TEXT,
+    summary_tr   TEXT,
+    action_tr    TEXT,
+    deadline     TEXT,
+    processed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_events_job ON email_events(job_id);
+
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -124,11 +142,15 @@ class Database:
             params.append(limit)
         return list(self.conn.execute(sql, params))
 
+    def find_job(self, fingerprint: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM jobs WHERE fingerprint = ?", (fingerprint,)).fetchone()
+
     def get_job(self, job_id: int) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
 
-    def set_status(self, job_id: int, status: JobStatus, reason: str | None = None) -> None:
-        decided = now_iso() if status in (JobStatus.INTERESTED, JobStatus.SKIPPED, JobStatus.APPLIED) else None
+    def set_status(self, job_id: int, status: JobStatus, reason: str | None = None, at: str | None = None) -> None:
+        """`at`: when it happened, if not now (e.g. the date of the email that showed it)."""
+        decided = (at or now_iso()) if status in (JobStatus.INTERESTED, JobStatus.SKIPPED, JobStatus.APPLIED) else None
         self.conn.execute(
             "UPDATE jobs SET status = ?, filter_reason = COALESCE(?, filter_reason), decided_at = COALESCE(?, decided_at) WHERE id = ?",
             (status.value, reason, decided, job_id),
@@ -185,6 +207,40 @@ class Database:
             (message_id, now_iso(), jobs_found),
         )
         self.conn.commit()
+
+    def was_job_alert(self, message_id: str) -> bool:
+        """An email the alert reader already turned into postings (so it is not a reply)."""
+        row = self.conn.execute("SELECT jobs_found FROM processed_emails WHERE message_id = ?", (message_id,)).fetchone()
+        return row is not None and row["jobs_found"] > 0
+
+    # --- reply tracking --------------------------------------------------
+    def email_tracked(self, message_id: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM email_events WHERE message_id = ?", (message_id,)).fetchone() is not None
+
+    def save_email_event(self, message_id: str, related: bool, **fields: Any) -> None:
+        allowed = {"thread_id", "received_at", "kind", "job_id", "sender", "subject", "summary_tr", "action_tr", "deadline"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Unknown email event fields: {unknown}")
+        cols = ["message_id", "related", "processed_at", *fields]
+        self.conn.execute(
+            f"INSERT OR REPLACE INTO email_events ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+            (message_id, int(related), now_iso(), *fields.values()),
+        )
+        self.conn.commit()
+
+    def jobs_in_statuses(self, statuses: Iterable[JobStatus], limit: int = 200) -> list[sqlite3.Row]:
+        values = [s.value for s in statuses]
+        return list(self.conn.execute(
+            f"SELECT * FROM jobs WHERE status IN ({', '.join('?' * len(values))}) "
+            "ORDER BY COALESCE(decided_at, first_seen) DESC, id DESC LIMIT ?",
+            (*values, limit),
+        ))
+
+    def last_email_event(self, job_id: int) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM email_events WHERE job_id = ? ORDER BY received_at DESC LIMIT 1", (job_id,)
+        ).fetchone()
 
     # --- LLM usage -------------------------------------------------------
     def record_usage(self, purpose: str, model: str, input_tokens: int, output_tokens: int, cache_read: int, cost: float) -> None:
