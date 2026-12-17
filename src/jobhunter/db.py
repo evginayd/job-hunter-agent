@@ -1,0 +1,264 @@
+"""SQLite storage: jobs, processed emails, LLM usage, small key/value state."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+from jobhunter.models import Job, JobScore, JobStatus
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    fingerprint   TEXT NOT NULL UNIQUE,
+    source        TEXT NOT NULL,
+    external_id   TEXT NOT NULL,
+    title         TEXT NOT NULL,
+    company       TEXT NOT NULL,
+    location      TEXT NOT NULL DEFAULT '',
+    url           TEXT NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    detail_url    TEXT,
+    posted_at     TEXT,
+    first_seen    TEXT NOT NULL,
+    status        TEXT NOT NULL DEFAULT 'new',
+    filter_reason TEXT,
+    score         INTEGER,
+    score_json    TEXT,
+    scored_at     TEXT,
+    notified_at   TEXT,
+    decided_at    TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+
+CREATE TABLE IF NOT EXISTS processed_emails (
+    message_id   TEXT PRIMARY KEY,
+    processed_at TEXT NOT NULL,
+    jobs_found   INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS llm_usage (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts                TEXT NOT NULL,
+    purpose           TEXT NOT NULL,
+    model             TEXT NOT NULL,
+    input_tokens      INTEGER NOT NULL,
+    output_tokens     INTEGER NOT NULL,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd          REAL NOT NULL
+);
+
+-- One row per job you said 👍 to: the tailored documents and their fact-check.
+CREATE TABLE IF NOT EXISTS applications (
+    job_id      INTEGER PRIMARY KEY REFERENCES jobs(id),
+    state       TEXT NOT NULL,  -- awaiting_description | ready | failed
+    language    TEXT,
+    dir         TEXT,
+    pdf_path    TEXT,
+    issues_json TEXT,
+    error       TEXT,
+    cost_usd    REAL NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Database:
+    def __init__(self, path: Path | str):
+        self.conn = sqlite3.connect(str(path))
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript(SCHEMA)
+
+    def close(self) -> None:
+        self.conn.close()
+
+    # --- jobs ------------------------------------------------------------
+    def upsert_job(self, job: Job) -> tuple[int, bool]:
+        """Insert a job, or enrich the existing one. Returns (job_id, is_new).
+
+        When the same job arrives from a richer source (e.g. LinkedIn alert first,
+        company ATS later), keep the longer description and the direct ATS link.
+        """
+        row = self.conn.execute(
+            "SELECT id, description, source FROM jobs WHERE fingerprint = ?", (job.fingerprint,)
+        ).fetchone()
+        if row is None:
+            cur = self.conn.execute(
+                """INSERT INTO jobs (fingerprint, source, external_id, title, company, location, url,
+                                     description, detail_url, posted_at, first_seen, status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    job.fingerprint, job.source, job.external_id, job.title, job.company, job.location,
+                    job.url, job.description, job.detail_url, job.posted_at, now_iso(), JobStatus.NEW.value,
+                ),
+            )
+            self.conn.commit()
+            return int(cur.lastrowid), True
+
+        if len(job.description) > len(row["description"] or ""):
+            self.conn.execute(
+                "UPDATE jobs SET description = ?, url = ?, source = ?, location = CASE WHEN ? != '' THEN ? ELSE location END WHERE id = ?",
+                (job.description, job.url, job.source, job.location, job.location, row["id"]),
+            )
+            self.conn.commit()
+        return int(row["id"]), False
+
+    def jobs_with_status(self, status: JobStatus, limit: int | None = None) -> list[sqlite3.Row]:
+        sql = "SELECT * FROM jobs WHERE status = ? ORDER BY id"
+        params: list[Any] = [status.value]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        return list(self.conn.execute(sql, params))
+
+    def get_job(self, job_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+
+    def set_status(self, job_id: int, status: JobStatus, reason: str | None = None) -> None:
+        decided = now_iso() if status in (JobStatus.INTERESTED, JobStatus.SKIPPED, JobStatus.APPLIED) else None
+        self.conn.execute(
+            "UPDATE jobs SET status = ?, filter_reason = COALESCE(?, filter_reason), decided_at = COALESCE(?, decided_at) WHERE id = ?",
+            (status.value, reason, decided, job_id),
+        )
+        self.conn.commit()
+
+    def set_description(self, job_id: int, description: str) -> None:
+        self.conn.execute("UPDATE jobs SET description = ? WHERE id = ?", (description, job_id))
+        self.conn.commit()
+
+    def save_score(self, job_id: int, score: JobScore) -> None:
+        self.conn.execute(
+            "UPDATE jobs SET status = ?, score = ?, score_json = ?, scored_at = ? WHERE id = ?",
+            (JobStatus.SCORED.value, score.score, score.model_dump_json(), now_iso(), job_id),
+        )
+        self.conn.commit()
+
+    def digest_candidates(self, min_score: int, limit: int, min_score_title_only: int | None = None) -> list[sqlite3.Row]:
+        """Unsent scored jobs above the threshold. Title-only postings (e.g. from LinkedIn alerts,
+        which carry no description) are scored conservatively, so they get their own threshold."""
+        title_only = min_score if min_score_title_only is None else min_score_title_only
+        return list(
+            self.conn.execute(
+                """SELECT * FROM jobs WHERE status = ? AND notified_at IS NULL
+                     AND score >= CASE WHEN json_extract(score_json, '$.info_level') = 'title_only' THEN ? ELSE ? END
+                   ORDER BY score DESC, id LIMIT ?""",
+                (JobStatus.SCORED.value, title_only, min_score, limit),
+            )
+        )
+
+    def mark_notified(self, job_ids: Iterable[int]) -> None:
+        ts = now_iso()
+        self.conn.executemany("UPDATE jobs SET notified_at = ? WHERE id = ?", [(ts, i) for i in job_ids])
+        self.conn.commit()
+
+    def status_counts(self) -> dict[str, int]:
+        return {r["status"]: r["n"] for r in self.conn.execute("SELECT status, COUNT(*) AS n FROM jobs GROUP BY status")}
+
+    def top_scored(self, min_score: int = 0, limit: int = 20) -> list[sqlite3.Row]:
+        return list(
+            self.conn.execute(
+                "SELECT * FROM jobs WHERE score IS NOT NULL AND score >= ? ORDER BY score DESC LIMIT ?",
+                (min_score, limit),
+            )
+        )
+
+    # --- emails ----------------------------------------------------------
+    def email_processed(self, message_id: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM processed_emails WHERE message_id = ?", (message_id,)).fetchone() is not None
+
+    def mark_email_processed(self, message_id: str, jobs_found: int) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO processed_emails (message_id, processed_at, jobs_found) VALUES (?, ?, ?)",
+            (message_id, now_iso(), jobs_found),
+        )
+        self.conn.commit()
+
+    # --- LLM usage -------------------------------------------------------
+    def record_usage(self, purpose: str, model: str, input_tokens: int, output_tokens: int, cache_read: int, cost: float) -> None:
+        self.conn.execute(
+            """INSERT INTO llm_usage (ts, purpose, model, input_tokens, output_tokens, cache_read_tokens, cost_usd)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (now_iso(), purpose, model, input_tokens, output_tokens, cache_read, cost),
+        )
+        self.conn.commit()
+
+    def usage_summary(self, since_iso: str | None = None) -> dict[str, Any]:
+        sql = "SELECT purpose, COUNT(*) AS calls, SUM(input_tokens) AS inp, SUM(output_tokens) AS outp, SUM(cost_usd) AS cost FROM llm_usage"
+        params: list[Any] = []
+        if since_iso:
+            sql += " WHERE ts >= ?"
+            params.append(since_iso)
+        sql += " GROUP BY purpose"
+        rows = list(self.conn.execute(sql, params))
+        return {
+            "by_purpose": {r["purpose"]: dict(r) for r in rows},
+            "total_cost_usd": round(sum(r["cost"] or 0 for r in rows), 4),
+        }
+
+    # --- applications ----------------------------------------------------
+    def get_application(self, job_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM applications WHERE job_id = ?", (job_id,)).fetchone()
+
+    def save_application(self, job_id: int, state: str, **fields: Any) -> None:
+        """Insert or update; only the given fields change."""
+        allowed = {"language", "dir", "pdf_path", "issues_json", "error", "cost_usd"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Unknown application fields: {unknown}")
+        now = now_iso()
+        self.conn.execute(
+            "INSERT INTO applications (job_id, state, created_at, updated_at) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(job_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
+            (job_id, state, now, now),
+        )
+        for key, value in fields.items():
+            self.conn.execute(f"UPDATE applications SET {key} = ? WHERE job_id = ?", (value, job_id))
+        self.conn.commit()
+
+    def applications_in_state(self, state: str) -> list[sqlite3.Row]:
+        return list(self.conn.execute("SELECT * FROM applications WHERE state = ? ORDER BY updated_at", (state,)))
+
+    def forget_unfinished_application(self, job_id: int) -> None:
+        self.conn.execute("DELETE FROM applications WHERE job_id = ? AND state != 'ready'", (job_id,))
+        self.conn.commit()
+
+    def tailored_since(self, since_iso: str) -> int:
+        """How many tailoring runs finished (ready or failed) since a time: the daily cost guard."""
+        row = self.conn.execute(
+            "SELECT COUNT(*) AS n FROM applications WHERE state IN ('ready', 'failed') AND updated_at >= ?", (since_iso,)
+        ).fetchone()
+        return int(row["n"])
+
+    def jobs_to_tailor(self) -> list[sqlite3.Row]:
+        """👍 jobs not tried yet. Failed ones wait for the 🔁 button instead of retrying every run."""
+        return list(self.conn.execute(
+            """SELECT j.* FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
+               WHERE j.status = ? AND a.job_id IS NULL ORDER BY j.decided_at, j.id""",
+            (JobStatus.INTERESTED.value,),
+        ))
+
+    # --- meta ------------------------------------------------------------
+    def get_meta(self, key: str, default: str | None = None) -> str | None:
+        row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_meta(self, key: str, value: str) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+        self.conn.commit()
+
+
+def score_from_row(row: sqlite3.Row) -> JobScore | None:
+    return JobScore.model_validate(json.loads(row["score_json"])) if row["score_json"] else None

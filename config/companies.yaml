@@ -1,0 +1,23 @@
+# Companies whose public job boards are checked every run.
+# Find a company's board with:  jobhunter probe <slug> [<slug> ...]
+# (try the name as it appears in their careers-page URL, e.g. jobs.lever.co/<slug>)
+#
+# Fields: name, ats (greenhouse | lever | ashby | workable | smartrecruiters), slug,
+#         query (optional extra URL filter), location_hint (optional, when the board's
+#         location field is unusable).
+# All boards below were verified on 2026-12-15.
+
+companies:
+  - {name: Trendyol,            ats: lever,           slug: trendyol}
+  - {name: Insider,             ats: lever,           slug: insiderone}
+  - {name: Dream Games,         ats: lever,           slug: dreamgames}
+  - {name: Picus Security,      ats: lever,           slug: picus}
+  - {name: Commencis,           ats: lever,           slug: commencis}
+  - {name: Peak,                ats: lever,           slug: peakgames, location_hint: Istanbul}
+  - {name: Spyke Games,         ats: lever,           slug: spyke-games}
+  - {name: Loop Games,          ats: lever,           slug: loopgames}
+  - {name: Cypher Games,        ats: lever,           slug: cypher-games}
+  - {name: Codeway,             ats: ashby,           slug: codeway}
+  - {name: Agave Games,         ats: ashby,           slug: agavegames}
+  - {name: Rollic,              ats: greenhouse,      slug: rollic}
+  - {name: Delivery Hero (Yemeksepeti), ats: smartrecruiters, slug: deliveryhero, query: country=tr}

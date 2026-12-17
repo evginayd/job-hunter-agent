@@ -1,0 +1,18 @@
+# Personal data: profile, CVs, database, OAuth tokens. Never commit.
+data/
+.env
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

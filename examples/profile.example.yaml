@@ -1,0 +1,74 @@
+# Example profile with made-up data. Copy to data/profile.yaml and replace with your own.
+# Everything the agent writes about you must be traceable to this file.
+# Texts: a plain string (same in both languages) or {en: ..., tr: ...}.
+# Bullets: [text](url) links and **bold** are allowed. Every id must be unique.
+
+name: DENİZ YILMAZ
+photo: null            # e.g. photo.png inside data/
+
+contact:               # never sent to the LLM
+  location: {en: "Istanbul, Türkiye", tr: "İstanbul, Türkiye"}
+  email: deniz@example.com
+  links:
+    - [github.com/example, "https://github.com/example"]
+
+status_line:
+  en: "Available for full-time roles"
+  tr: "Tam zamanlı çalışmaya hazır"
+
+headlines:
+  en: [Junior Software Engineer | Backend and AI Applications]
+  tr: [Yazılım Mühendisi | Backend ve Yapay Zekâ Uygulamaları]
+
+summaries:
+  en:
+    - Computer Engineering graduate who builds backend services with Python and FastAPI.
+  tr:
+    - Python ve FastAPI ile backend servisleri geliştiren Bilgisayar Mühendisliği mezunu.
+
+status:
+  seniority: new graduate (2026)
+  availability: full-time, available now
+
+targets:
+  roles: [backend developer, AI/LLM engineer, full-stack developer]
+  levels: [junior, new grad]
+  locations: [Istanbul, remote from Türkiye]
+
+experience:
+  - id: example_intern
+    title: {en: "Software Engineering Intern — Example Tech", tr: "Yazılım Mühendisliği Stajyeri — Example Tech"}
+    dates: {en: "Jul 2025 – Sep 2025", tr: "Tem 2025 – Eyl 2025"}
+    bullets:
+      - id: example_intern.api
+        en: Built internal REST endpoints with FastAPI and PostgreSQL, covered by 20 pytest tests.
+        tr: FastAPI ve PostgreSQL ile şirket içi REST uç noktaları geliştirdi; 20 pytest testiyle kapsadı.
+
+projects:
+  - id: notes
+    title: {en: "Notes Search App", tr: "Not Arama Uygulaması"}
+    dates: "2026"
+    meta: "Python • FastAPI • embeddings • Docker • [github.com/example/notes](https://github.com/example/notes)"
+    bullets:
+      - id: notes.rag
+        en: Semantic search over personal notes with a small RAG pipeline.
+        tr: Küçük bir RAG hattıyla kişisel notlar üzerinde anlamsal arama.
+
+education:
+  - id: uni
+    title: {en: "Example University — B.Sc. in Computer Engineering", tr: "Example Üniversitesi — Bilgisayar Mühendisliği (B.Sc.)"}
+    dates: "2022 – 2026"
+    meta: "GPA: 3.20 / 4.00"
+    bullets: []
+
+skills:
+  - id: backend
+    name: {en: Backend, tr: Backend}
+    items: [Python, FastAPI, PostgreSQL, Docker]
+  - id: frontend
+    name: {en: Frontend, tr: Frontend}
+    items: [React, TypeScript]
+
+footer:
+  en: "Turkish (native) • English (B2)"
+  tr: "İngilizce (B2)"

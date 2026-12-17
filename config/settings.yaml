@@ -1,0 +1,113 @@
+# Search preferences. Matching is case- and Turkish-character-insensitive
+# (İstanbul == istanbul == Istanbul).
+
+prefilter:
+  # A job passes if its location mentions any of these, or has no location at all.
+  # LinkedIn sometimes gives only the district ("Sancaktepe (Ofiste)"), so Istanbul's
+  # 39 districts are listed too.
+  locations_include:
+    - istanbul
+    - turkiye
+    - turkey
+    - remote
+    - uzaktan
+    - hybrid
+    - hibrit
+    - [adalar, arnavutkoy, atasehir, avcilar, bagcilar, bahcelievler, bakirkoy, basaksehir, bayrampasa]
+    - [besiktas, beykoz, beylikduzu, beyoglu, buyukcekmece, catalca, cekmekoy, esenler, esenyurt]
+    - [eyupsultan, fatih, gaziosmanpasa, gungoren, kadikoy, kagithane, kartal, kucukcekmece, maltepe]
+    - [pendik, sancaktepe, sariyer, silivri, sultanbeyli, sultangazi, sile, sisli, tuzla]
+    - [umraniye, uskudar, zeytinburnu]
+  # Titles containing any of these whole words are dropped before the LLM sees them.
+  title_exclude:
+    - senior
+    - sr
+    - kidemli
+    - lead
+    - principal
+    - staff
+    - manager
+    - mudur
+    - yonetici
+    - head
+    - director
+    - direktor
+    - architect
+    - intern
+    - internship
+    - stajyer
+    - staj
+    - vp
+  # A title must contain at least one of these whole words / phrases.
+  title_include:
+    - developer
+    - engineer
+    - engineering
+    - gelistirici
+    - muhendis
+    - muhendisi
+    - software
+    - yazilim
+    - backend
+    - back end
+    - frontend
+    - front end
+    - full stack
+    - fullstack
+    - mobile
+    - mobil
+    - ai
+    - ml
+    - llm
+    - machine learning
+    - yapay zeka
+    - react
+    - python
+    - net
+    - programmer
+    - programci
+    - new grad
+    - yeni mezun
+    - graduate
+    - talent program
+
+scoring:
+  # Cheap model for high-volume scoring; change to claude-sonnet-5-5 for higher quality.
+  model: claude-haiku-5-5
+  # "medium" read the profile more carefully than "low" in a side-by-side test (Dec 2026)
+  # at almost the same cost.
+  effort: medium
+  # Hard cap on LLM calls per run (cost guard).
+  max_jobs_per_run: 60
+
+extraction:
+  model: claude-haiku-5-5
+
+digest:
+  min_score: 60
+  # Email alerts carry only title/company/location, and the rubric caps those scores,
+  # so they need a lower bar to ever reach the digest.
+  min_score_title_only: 50
+  max_items: 10
+
+gmail:
+  # Job-alert emails only. Add senders as you set up alerts on new sites.
+  # LinkedIn is limited to its job senders; the rest of linkedin.com is promos and newsletters.
+  # messages-noreply@linkedin.com mixes "X is hiring" job digests with profile-view notices,
+  # so only its "işe alım" subjects are read.
+  query: >-
+    newer_than:3d (from:(jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com
+    OR kariyer.net OR indeed.com OR youthall.com OR coderspace.io OR glassdoor.com
+    OR techcareer.net OR secretcv.com OR yenibiris.com)
+    OR (from:messages-noreply@linkedin.com subject:"işe alım"))
+  max_messages: 40
+
+tailoring:
+  # After 👍: a tailored one-page CV (PDF, your design) + cover letter, checked against data/profile.yaml.
+  # Writing quality matters here and it runs only for jobs you pick, so a stronger model is used.
+  # Roughly $0.03-0.08 per job with Sonnet; claude-haiku-5-5 is ~20x cheaper but writes worse.
+  model: claude-sonnet-5-5
+  effort: medium
+  check_model: claude-haiku-5-5   # the fact-checker
+  max_per_day: 8                  # cost guard; extra 👍 jobs wait for the next day
+  browser: auto                   # Edge/Chrome used to print the PDF; or a full path

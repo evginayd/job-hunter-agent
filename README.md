@@ -1,0 +1,105 @@
+# jobhunter
+
+A human-in-the-loop job hunting agent for junior software roles in Türkiye.
+
+Every morning it collects new postings, drops obvious mismatches for free, has Claude score the rest against my profile, and sends the best ones to Telegram with **👍 / 👎** buttons. It does the tedious part; I make the decisions.
+
+> Status: **Phase 1** (discover → score → notify). Tailored CVs, email tracking of application replies, and assisted applying come next.
+
+## How it works
+
+```
+ Company job boards ──┐                                       ┌─> Telegram digest
+ (Greenhouse, Lever,  │   de-duplicate    rule-based   Claude  │   with 👍 / 👎 buttons
+  Ashby, Workable,    ├─> (company +  ──> pre-filter ─> score ─┤
+  SmartRecruiters)    │    title)          (free)     (0-100)  └─> decisions saved to SQLite
+ Gmail job alerts ────┘
+ (LinkedIn, Kariyer.net, Indeed, Youthall...)
+```
+
+**Sources, without scraping.** LinkedIn and Kariyer.net have no public API and forbid scraping. Instead, the agent reads the job-alert emails those sites already send (Gmail API, read-only scope). Company boards are read through the ATS vendors' public JSON APIs.
+
+**Grounded extraction.** Alert emails all look different, so a small model extracts the postings. Links in the email are replaced by markers (`[L1]`, `[L2]`...) and the model answers with marker numbers, so it can never garble or invent a URL. Postings without a resolvable link are dropped.
+
+**Cheap by design.** A rule-based pre-filter (seniority words, role words, location; Turkish-character aware) removes ~85% of postings before any LLM call. Scoring uses Claude Haiku with structured outputs and a cached system prompt (the profile). Every call's tokens and cost are recorded; `jobhunter stats` shows the spend. A run costs fractions of a cent.
+
+**Private by default.** The profile, database, CVs and OAuth tokens live in `data/` (gitignored). Contact details in the profile are never sent to the model.
+
+**Honest scoring.** The rubric tells the model to count only skills that appear in the profile, to cap title-only postings, and to explain each score in one or two sentences.
+
+### After 👍: a tailored CV that can't lie
+
+```
+ 👍 ─> posting text? ──no──> ask in Telegram: paste it, or go with the title
+          │yes
+          v
+ draft (Sonnet) ─> rule checks ─> fact-check (Haiku) ─> issues? ─> one repair pass
+                                                           │no
+                                                           v
+ one-page PDF in my own CV design ─> Telegram: PDF + cover letter + ✅ Applied / 🔁 / 👎
+```
+
+- **Traceable bullets.** Every bullet in `profile.yaml` has an id. The model must name the source bullet behind each CV bullet, and may only shorten, reorder and re-emphasise it.
+- **Two layers of fact-checking.** Free rule checks first: unknown or misplaced source ids, numbers or links that aren't in the source, skills not in the profile, and terms that appear in the posting but nowhere in the profile (the most common way a tailored CV lies). Then a cheap model reads every bullet next to its source and lists unsupported claims. Anything flagged goes back for one repair pass; whatever is still flagged is shown to me before I send anything.
+- **My design, one page.** The HTML template is my own CV's; headless Edge prints it, and the least relevant bullets are dropped until it fits one A4 page.
+- **Cost guard.** A tailored CV costs a few cents; `tailoring.max_per_day` caps it. Applying stays manual.
+
+## Quick start
+
+```bash
+python -m venv .venv
+.venv/Scripts/python -m pip install -e ".[dev]"      # macOS/Linux: .venv/bin/python
+cp .env.example .env                                  # add ANTHROPIC_API_KEY, Telegram token
+cp examples/profile.example.yaml data/profile.yaml    # then fill in your own profile
+
+python -m jobhunter run              # collect, filter, score, send digest
+python -m jobhunter list -d          # scored jobs with summaries and links
+python -m jobhunter stats            # counts per status and API cost
+python -m pytest                     # tests (no network, no API key needed)
+```
+
+Setup for Gmail, Telegram and the daily schedule: [docs/KURULUM.md](docs/KURULUM.md) (Turkish).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `run [--skip-gmail] [--skip-ats] [--no-notify]` | The daily pipeline |
+| `bot` | Long-running Telegram listener: buttons, pasted postings, CV tailoring (otherwise handled at the next `run`) |
+| `tailor <job_id> [--send]` | Tailored CV + cover letter for one job now (files in `data/applications/`) |
+| `gmail-auth` | One-time Gmail OAuth (read-only) |
+| `telegram-setup` | Prints your Telegram chat id |
+| `probe <slug>...` | Finds which public job board a company uses |
+| `list [--min-score N] [-d]` | Scored jobs |
+| `stats` | Status counts and LLM spend |
+
+## Configuration
+
+- `config/settings.yaml`: pre-filter words, locations, models, digest threshold, Gmail query
+- `config/companies.yaml`: company boards to check (verified Istanbul tech companies to start)
+- `data/profile.yaml`: the master profile, the only facts the agent may use about you
+
+## Project layout
+
+```
+src/jobhunter/
+  sources/ats.py           public ATS APIs (parse functions are pure and tested)
+  sources/gmail_alerts.py  Gmail alerts + link-marker extraction
+  filters.py               rule-based pre-filter
+  scoring.py               scoring rubric and prompt
+  tailoring.py             tailored CV + cover letter, rule and LLM fact-checks, repair pass
+  render.py                CV HTML template and one-page PDF via headless Edge/Chrome
+  applications.py          the 👍 flow: ask for the posting, tailor, deliver, record ✅
+  llm.py                   Claude structured outputs + cost tracking
+  telegram.py              digest and decision buttons
+  pipeline.py              the daily run
+  db.py                    SQLite storage
+```
+
+## Roadmap
+
+- [x] Phase 1: profile, collection (ATS + email alerts), pre-filter, scoring, Telegram digest
+- [x] Phase 2: tailored CV and cover letter per 👍 job, with a check that no new facts were added
+- [ ] Phase 3: track replies in Gmail (rejection / interview / assessment) and update statuses
+- [ ] Phase 4: deploy on a small VPS with Docker; weekly report
+- [ ] Evals: score agreement with my 👍/👎 decisions; hallucination rate of tailored CVs
