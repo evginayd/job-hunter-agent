@@ -114,14 +114,20 @@ Sonuç çıkarsa şirketi `config\companies.yaml` dosyasına ekle.
 
 ## 7. Her gün otomatik çalıştır (Windows)
 
-Her sabah 08:30'da çalışacak bir zamanlanmış görev oluştur:
+Ajan her gün 11:00'de, pencere açmadan çalışır. Görevi oluşturmak için PowerShell'de (yönetici gerekmez):
 
 ```powershell
-schtasks /Create /TN "jobhunter" /SC DAILY /ST 08:30 /TR "\"C:\Users\Evgin\repos\job_hunter_agent\.venv\Scripts\python.exe\" -m jobhunter run"
+$action = New-ScheduledTaskAction -Execute "C:\Users\Evgin\repos\job_hunter_agent\.venv\Scripts\pythonw.exe" -Argument "-m jobhunter run" -WorkingDirectory "C:\Users\Evgin\repos\job_hunter_agent"
+$trigger = New-ScheduledTaskTrigger -Daily -At "11:00"
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
+Register-ScheduledTask -TaskName "jobhunter" -Action $action -Trigger $trigger -Settings $settings
 ```
 
-- Bilgisayar o saatte kapalıysa çalıştırma atlanır. Ertesi gün kaldığı yerden devam eder, çünkü mailler 3 gün geriye bakılarak okunur.
+- Bilgisayar 11:00'de kapalıysa veya uykudaysa, açıp oturum açtığında kaçırılan çalıştırma hemen yapılır.
+- Görev sadece oturumun açıkken çalışır.
 - Loglar `data\jobhunter.log` dosyasına yazılır.
-- Görevi silmek için: `schtasks /Delete /TN "jobhunter" /F`
+- Hemen denemek için: `Start-ScheduledTask -TaskName "jobhunter"`
+- Saati değiştirmek için: `Set-ScheduledTask -TaskName "jobhunter" -Trigger (New-ScheduledTaskTrigger -Daily -At "09:00")`
+- Görevi silmek için: `Unregister-ScheduledTask -TaskName "jobhunter" -Confirm:$false`
 
-Buton basışları bir sonraki çalıştırmada işlenir. Anında işlenmesini istersen ayrı bir terminalde `python -m jobhunter bot` komutunu açık bırak. Sunucuya geçince bu komut bir servis olarak sürekli çalışacak.
+Buton basışları ve yapıştırdığın ilan metinleri bir sonraki çalıştırmada işlenir (Telegram bunları 24 saat saklar). Anında işlenmesini istersen bir terminalde `.venv\Scripts\python -m jobhunter bot` komutunu açık bırak.

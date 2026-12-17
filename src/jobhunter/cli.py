@@ -195,11 +195,14 @@ def main(argv: list[str] | None = None) -> int:
 
     # Console + data/jobhunter.log, so scheduled (unattended) runs leave a trace.
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
-    console = logging.StreamHandler()
-    console.setFormatter(fmt)
     logfile = logging.FileHandler(settings.data_dir / "jobhunter.log", encoding="utf-8")
     logfile.setFormatter(fmt)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, handlers=[console, logfile])
+    handlers: list[logging.Handler] = [logfile]
+    if sys.stderr is not None:  # pythonw.exe (the scheduled task) has no console
+        console = logging.StreamHandler()
+        console.setFormatter(fmt)
+        handlers.append(console)
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, handlers=handlers)
     for noisy in ("httpx", "httpx2", "googleapiclient", "anthropic"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 

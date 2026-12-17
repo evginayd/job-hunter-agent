@@ -4,7 +4,7 @@ A human-in-the-loop job hunting agent for junior software roles in Türkiye.
 
 Every morning it collects new postings, drops obvious mismatches for free, has Claude score the rest against my profile, and sends the best ones to Telegram with **👍 / 👎** buttons. It does the tedious part; I make the decisions.
 
-> Status: **Phases 1–3** done: discover → score → notify, tailored CVs, and tracking of company replies in Gmail. Next: deploying on a small VPS.
+> Status: **Phases 1–4** done: discover → score → notify, tailored CVs, and tracking of company replies in Gmail. It runs once a day from Windows Task Scheduler.
 
 ## How it works
 
@@ -114,5 +114,6 @@ src/jobhunter/
 - [x] Phase 1: profile, collection (ATS + email alerts), pre-filter, scoring, Telegram digest
 - [x] Phase 2: tailored CV and cover letter per 👍 job, with a check that no new facts were added
 - [x] Phase 3: track replies in Gmail (rejection / interview / assessment) and update statuses
-- [ ] Phase 4: deploy on a small VPS with Docker; weekly report
+- [x] Phase 4: daily unattended run on my own PC (Task Scheduler); a VPS turned out unnecessary
+- [ ] Weekly report
 - [ ] Evals: score agreement with my 👍/👎 decisions; hallucination rate of tailored CVs
