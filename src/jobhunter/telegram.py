@@ -130,6 +130,8 @@ def handle_updates(tg: Telegram, db: Database, timeout: int = 0) -> list[Event]:
     """
     offset = int(db.get_meta("telegram_offset", "0") or 0)
     updates = tg.call("getUpdates", offset=offset, timeout=timeout, allowed_updates=["callback_query", "message"])
+    if updates:
+        log.info("Telegram: %d update(s) from offset %d", len(updates), offset)
     events: list[Event] = []
     for upd in updates:
         db.set_meta("telegram_offset", str(upd["update_id"] + 1))
@@ -154,7 +156,9 @@ def handle_updates(tg: Telegram, db: Database, timeout: int = 0) -> list[Event]:
             continue
         action, _, job_id = (cq.get("data") or "").partition(":")
         if action not in ACTIONS or not job_id.isdigit() or db.get_job(int(job_id)) is None:
+            log.warning("Ignoring button %r (unknown action or job)", cq.get("data"))
             continue
+        log.info("Telegram button: %s", cq.get("data"))
         status = ACTIONS[action]
         current = db.get_job(int(job_id))["status"]
         if status == JobStatus.APPLIED and current in LATER_STAGES:
