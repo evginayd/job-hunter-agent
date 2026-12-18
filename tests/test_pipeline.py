@@ -39,7 +39,8 @@ def test_full_pipeline_scores_and_sends_digest(db, settings):
     # A second run must not re-send the same job.
     tg2 = FakeTelegram()
     Pipeline(settings, db, llm=llm, telegram=tg2).run(use_ats=False, use_gmail=False)
-    assert tg2.sent == []
+    assert len(tg2.sent) == 1  # nothing new: only the short "checked, nothing new" note
+    assert "Günlük kontrol tamam" in tg2.sent[0][0] and "yeni ilan yok" in tg2.sent[0][0]
 
 
 def test_scoring_failure_does_not_block_other_jobs(db, settings):
@@ -105,3 +106,14 @@ def test_expired_gmail_permission_sends_a_telegram_alert(db, settings, monkeypat
     report = Pipeline(settings, db, llm=FakeLLM(), telegram=tg).run(use_ats=False)
     assert "gmail: izin süresi doldu" in report.errors
     assert len(tg.sent) == 1 and "gmail-auth" in tg.sent[0][0]
+
+
+def test_quiet_day_note_is_skipped_when_something_was_sent(db, settings):
+    from jobhunter.pipeline import Pipeline
+
+    tg = FakeTelegram()
+    p = Pipeline(settings, db, llm=FakeLLM(), telegram=tg)
+    p.report.replies = 1
+    p.quiet_day_note()
+    assert tg.sent == []
+    Pipeline(settings, db, llm=FakeLLM(), telegram=None).quiet_day_note()  # no Telegram: no crash

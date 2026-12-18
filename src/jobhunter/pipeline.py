@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -34,6 +35,7 @@ class RunReport:
     digest_sent: int = 0
     decisions_recorded: int = 0
     replies: int = 0
+    alerts_sent: int = 0
     errors: list[str] = field(default_factory=list)
     cost_usd: float = 0.0
 
@@ -201,6 +203,7 @@ class Pipeline:
             return
         try:
             self.telegram.send(html_text)
+            self.report.alerts_sent += 1
         except Exception as exc:
             log.error("Could not send alert to Telegram: %s", exc)
 
@@ -223,6 +226,20 @@ class Pipeline:
                            "Başvurularının durumunu görmek için /basvurular yaz.")
         return len(events)
 
+    def quiet_day_note(self) -> None:
+        """A short message when the run had nothing to send, so silence never means 'did it run?'."""
+        r = self.report
+        if self.telegram is None or r.digest_sent or r.replies or r.alerts_sent:
+            return
+        lines = [
+            "☀️ <b>Günlük kontrol tamam</b>",
+            f"Bugün özete girecek yeni ilan yok (toplanan: {r.collected}, yeni: {r.new}, puanlanan: {r.scored}).",
+            "Şirketlerden yeni cevap yok.",
+        ]
+        if r.errors:
+            lines.append("⚠️ Bazı kaynaklar okunamadı: " + html.escape("; ".join(r.errors))[:300])
+        self.alert("\n".join(lines))
+
     # --- full run ----------------------------------------------------------
     def run(self, use_ats: bool = True, use_gmail: bool = True, notify: bool = True) -> RunReport:
         started = now_iso()
@@ -244,5 +261,6 @@ class Pipeline:
         self.score_candidates()
         if notify:
             self.digest()
+            self.quiet_day_note()
         self.report.cost_usd = self.db.usage_summary(since_iso=started)["total_cost_usd"]
         return self.report
