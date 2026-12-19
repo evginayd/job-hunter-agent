@@ -12,6 +12,7 @@ import logging
 import random
 import re
 import time
+from dataclasses import dataclass
 
 import httpx
 from bs4 import BeautifulSoup
@@ -30,6 +31,16 @@ _JOB_ID = re.compile(r"^\d{6,}$")
 
 class LinkedInBlocked(RuntimeError):
     """LinkedIn refused (429/999/403): stop asking until the next run."""
+
+
+@dataclass
+class Posting:
+    text: str     # criteria lines + description, "" if the page had none
+    closed: bool  # "No longer accepting applications" / "Artık başvuru kabul etmiyor"
+
+
+def is_closed(html: str) -> bool:
+    return BeautifulSoup(html, "html.parser").select_one(".closed-job__flavor--closed") is not None
 
 
 def is_linkedin_job(source: str, external_id: str) -> bool:
@@ -55,33 +66,39 @@ def parse_posting(html: str) -> str:
     return ("\n".join(criteria) + "\n\n" + description).strip() if description else ""
 
 
-def fetch_description(client: httpx.Client, job_id: str) -> str:
+def fetch_posting(client: httpx.Client, job_id: str) -> Posting:
     resp = client.get(GUEST_URL.format(job_id=job_id))
     if resp.status_code in (403, 429, 999):
         raise LinkedInBlocked(f"HTTP {resp.status_code}")
-    if resp.status_code == 404:  # posting closed or removed
-        return ""
+    if resp.status_code in (404, 410):  # removed
+        return Posting("", closed=True)
     resp.raise_for_status()
-    return parse_posting(resp.text)
+    return Posting(parse_posting(resp.text), closed=is_closed(resp.text))
 
 
-def fetch_many(job_ids: list[str], pause: tuple[float, float] = (2.0, 5.0)) -> dict[str, str]:
-    """{job_id: description} for the ones that worked. Stops early if LinkedIn pushes back."""
-    found: dict[str, str] = {}
+def fetch_many(job_ids: list[str], pause: tuple[float, float] = (2.0, 5.0),
+               cooldown: float = 60.0) -> dict[str, Posting]:
+    """{job_id: Posting} for the pages that could be read.
+
+    LinkedIn answers "too many requests" now and then: wait a minute and try once more; if it
+    still refuses, stop and leave the rest for the next run."""
+    found: dict[str, Posting] = {}
     with httpx.Client(timeout=TIMEOUT, headers=HEADERS, follow_redirects=True) as client:
         for i, job_id in enumerate(job_ids):
             if i:
                 time.sleep(random.uniform(*pause))
             try:
-                text = fetch_description(client, job_id)
+                try:
+                    found[job_id] = fetch_posting(client, job_id)
+                except LinkedInBlocked:
+                    time.sleep(cooldown)
+                    found[job_id] = fetch_posting(client, job_id)
             except LinkedInBlocked as exc:
-                log.warning("LinkedIn stopped answering (%s); %d description(s) left for the next run.",
+                log.warning("LinkedIn stopped answering (%s); %d posting(s) left for the next run.",
                             exc, len(job_ids) - i)
                 break
             except httpx.HTTPError as exc:
                 log.warning("LinkedIn job %s: %s", job_id, exc)
-                continue
-            if text:
-                found[job_id] = text
-    log.info("LinkedIn: %d of %d description(s) read", len(found), len(job_ids))
+    closed = sum(p.closed for p in found.values())
+    log.info("LinkedIn: %d of %d posting(s) read, %d closed", len(found), len(job_ids), closed)
     return found

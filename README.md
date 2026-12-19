@@ -25,7 +25,7 @@ Every morning it collects new postings, drops obvious mismatches for free, has C
 
 **Private by default.** The profile, database, CVs and OAuth tokens live in `data/` (gitignored). Contact details in the profile are never sent to the model.
 
-**Descriptions, not just titles.** LinkedIn alert emails carry only a title, which hides the experience a job asks for. For jobs that pass the free title filter, the agent reads the posting's public LinkedIn page (no login, a few seconds apart, stops if LinkedIn refuses) for the description and LinkedIn's seniority label. On 18 postings first scored from the title alone, 14 turned out to ask for experience. Postings whose text can't be read reach the digest only if the title says junior.
+**Descriptions, not just titles.** LinkedIn alert emails carry only a title, which hides the experience a job asks for. For jobs that pass the free title filter, the agent reads the posting's public LinkedIn page (no login, a few seconds apart, stops if LinkedIn refuses) for the description and LinkedIn's seniority label. On 18 postings first scored from the title alone, 14 turned out to ask for experience. Postings whose text can't be read reach the digest only if the title says junior. Closed postings ("no longer accepting applications" on LinkedIn, or gone from the company's board) are never scored, sent or tailored; a 👍 checks the posting again before any CV is written.
 
 **Honest scoring.** The rubric tells the model to count only skills that appear in the profile, to cap title-only postings, and to explain each score in one or two sentences.
 

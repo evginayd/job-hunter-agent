@@ -91,17 +91,34 @@ class ApplicationService:
 
     def on_interested(self, job_id: int) -> None:
         row = self.db.get_job(job_id)
-        if row is None:
+        if row is None or self.is_closed(row):
             return
-        if not (row["description"] or "").strip() and linkedin.is_linkedin_job(row["source"], row["external_id"]):
-            text = linkedin.fetch_many([row["external_id"]]).get(row["external_id"], "")
-            if text:
-                self.db.set_description(job_id, text)
-                row = self.db.get_job(job_id)
+        row = self.db.get_job(job_id)  # is_closed may have filled in the description
         if not (row["description"] or "").strip():
             self.ask_for_posting(job_id)
             return
-        self.prepare(job_id)
+        self.prepare(job_id, checked=True)
+
+    def is_closed(self, row) -> bool:
+        """Does the posting still take applications? If not: say so, record it, make nothing.
+
+        LinkedIn postings are checked on their page right now (which also fills in a missing
+        description); company-board jobs are closed when they left the board."""
+        closed = bool(row["closed_at"])
+        if not closed and linkedin.is_linkedin_job(row["source"], row["external_id"]):
+            posting = linkedin.fetch_many([row["external_id"]]).get(row["external_id"])
+            if posting is not None:
+                closed = posting.closed
+                if not closed and posting.text and not (row["description"] or "").strip():
+                    self.db.set_description(row["id"], posting.text)
+        if closed:
+            self.db.mark_closed(row["id"])
+            self.db.set_status(row["id"], JobStatus.SKIPPED, "no longer accepting applications")
+            self.db.forget_unfinished_application(row["id"])
+            e = html.escape
+            self._say(f"🚫 <b>{e(row['title'])} — {e(row['company'])}</b> artık başvuru kabul etmiyor. "
+                      "CV hazırlamadım.")
+        return closed
 
     def ask_for_posting(self, job_id: int) -> None:
         row = self.db.get_job(job_id)
@@ -155,10 +172,12 @@ class ApplicationService:
         limit = int(self.cfg.get("max_per_day", 8))
         return self.db.tailored_since(local_midnight_utc()) < limit
 
-    def prepare(self, job_id: int) -> Path | None:
-        """Tailor, check, render and deliver. Returns the PDF path, or None if nothing was made."""
+    def prepare(self, job_id: int, checked: bool = False) -> Path | None:
+        """Tailor, check, render and deliver. Returns the PDF path, or None if nothing was made.
+
+        `checked`: the caller already made sure the posting is still open."""
         row = self.db.get_job(job_id)
-        if row is None:
+        if row is None or (not checked and self.is_closed(row)):
             return None
         e = html.escape
         if not self.under_daily_limit():

@@ -99,6 +99,10 @@ class Database:
         self.conn = sqlite3.connect(str(path))
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA)
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(jobs)")}
+        if "closed_at" not in cols:  # added after the first release
+            self.conn.execute("ALTER TABLE jobs ADD COLUMN closed_at TEXT")
+            self.conn.commit()
 
     def close(self) -> None:
         self.conn.close()
@@ -157,6 +161,28 @@ class Database:
         )
         self.conn.commit()
 
+    def mark_closed(self, job_id: int) -> None:
+        """The posting no longer takes applications: never sent, never tailored."""
+        self.conn.execute("UPDATE jobs SET closed_at = COALESCE(closed_at, ?) WHERE id = ?", (now_iso(), job_id))
+        self.conn.commit()
+
+    def close_missing(self, source: str, seen_fingerprints: set[str]) -> int:
+        """Sync with a company board just read: jobs gone from it are closed, jobs on it are open.
+
+        Compared by fingerprint (company + title), which stays the same when a job first seen in
+        an email alert is later found on the board. Returns how many were newly closed."""
+        rows = self.conn.execute("SELECT id, fingerprint, closed_at FROM jobs WHERE source = ?", (source,)).fetchall()
+        closed = 0
+        for r in rows:
+            if r["fingerprint"] in seen_fingerprints:
+                if r["closed_at"]:
+                    self.conn.execute("UPDATE jobs SET closed_at = NULL WHERE id = ?", (r["id"],))
+            elif not r["closed_at"]:
+                self.conn.execute("UPDATE jobs SET closed_at = ? WHERE id = ?", (now_iso(), r["id"]))
+                closed += 1
+        self.conn.commit()
+        return closed
+
     def set_description(self, job_id: int, description: str) -> None:
         self.conn.execute("UPDATE jobs SET description = ? WHERE id = ?", (description, job_id))
         self.conn.commit()
@@ -174,7 +200,7 @@ class Database:
         title_only = min_score if min_score_title_only is None else min_score_title_only
         return list(
             self.conn.execute(
-                """SELECT * FROM jobs WHERE status = ? AND notified_at IS NULL
+                """SELECT * FROM jobs WHERE status = ? AND notified_at IS NULL AND closed_at IS NULL
                      AND score >= CASE WHEN json_extract(score_json, '$.info_level') = 'title_only' THEN ? ELSE ? END
                    ORDER BY score DESC, id LIMIT ?""",
                 (JobStatus.SCORED.value, title_only, min_score, limit),

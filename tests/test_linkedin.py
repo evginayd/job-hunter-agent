@@ -37,7 +37,7 @@ def test_only_linkedin_job_ids_are_read():
 
 def test_descriptions_are_read_before_scoring(db, settings, monkeypatch):
     job_id = add_linkedin_job(db)
-    monkeypatch.setattr(linkedin, "fetch_many", lambda ids, **kw: {i: "Kıdem düzeyi: Giriş düzeyi\n\nPython" for i in ids})
+    monkeypatch.setattr(linkedin, "fetch_many", lambda ids, **kw: {i: linkedin.Posting("Kıdem düzeyi: Giriş düzeyi\n\nPython", False) for i in ids})
     seen = {}
 
     def score(kw):
@@ -61,9 +61,9 @@ def test_blocked_linkedin_stops_and_leaves_title(db, settings, monkeypatch):
         raise linkedin.LinkedInBlocked("HTTP 429")
 
     monkeypatch.setattr(linkedin.httpx, "Client", Client)
-    monkeypatch.setattr(linkedin, "fetch_description", fake_fetch)
-    assert linkedin.fetch_many(["1111111", "2222222"], pause=(0, 0)) == {}
-    assert calls == ["1111111"]  # stopped at the first refusal
+    monkeypatch.setattr(linkedin, "fetch_posting", fake_fetch)
+    assert linkedin.fetch_many(["1111111", "2222222"], pause=(0, 0), cooldown=0) == {}
+    assert calls == ["1111111", "1111111"]  # one retry after a pause, then stop for this run
 
 
 def test_title_only_jobs_reach_the_digest_only_with_a_junior_title(db, settings):
@@ -81,10 +81,72 @@ def test_thumbs_up_on_linkedin_job_reads_the_page_instead_of_asking(db, settings
     from jobhunter.applications import ApplicationService
 
     job_id = add_linkedin_job(db, status=JobStatus.INTERESTED)
-    monkeypatch.setattr(linkedin, "fetch_many", lambda ids, **kw: {i: "Long posting text " * 20 for i in ids})
+    monkeypatch.setattr(linkedin, "fetch_many", lambda ids, **kw: {i: linkedin.Posting("Long posting text " * 20, False) for i in ids})
     service = ApplicationService(settings, db, FakeLLM(), FakeTelegram())
     prepared = []
-    monkeypatch.setattr(service, "prepare", lambda jid: prepared.append(jid))
+    monkeypatch.setattr(service, "prepare", lambda jid, checked=False: prepared.append(jid))
     service.on_interested(job_id)
     assert prepared == [job_id]
     assert db.get_job(job_id)["description"].startswith("Long posting text")
+
+
+CLOSED_PAGE = PAGE.replace("<body>", '<body><figure class="closed-job"><figcaption class="closed-job__flavor--closed">Artık başvuru kabul etmiyor</figcaption></figure>')
+
+
+def test_closed_page_is_detected():
+    assert linkedin.is_closed(CLOSED_PAGE)
+    assert not linkedin.is_closed(PAGE)
+
+
+def test_closed_linkedin_job_is_not_scored(db, settings, monkeypatch):
+    job_id = add_linkedin_job(db)
+    monkeypatch.setattr(linkedin, "fetch_many", lambda ids, **kw: {i: linkedin.Posting("text", True) for i in ids})
+    llm = FakeLLM({"score": make_score(90)})
+    p = Pipeline(settings, db, llm=llm)
+    p.enrich_candidates()
+    p.score_candidates()
+    job = db.get_job(job_id)
+    assert job["closed_at"] and job["status"] == "filtered_out"
+    assert llm.calls == []  # no tokens spent on it
+
+
+def test_thumbs_up_on_closed_job_makes_no_cv(db, settings, monkeypatch):
+    from jobhunter.applications import ApplicationService
+
+    job_id = add_linkedin_job(db, status=JobStatus.INTERESTED)
+    monkeypatch.setattr(linkedin, "fetch_many", lambda ids, **kw: {i: linkedin.Posting("text", True) for i in ids})
+    tg = FakeTelegram()
+    llm = FakeLLM()
+    ApplicationService(settings, db, llm, tg).on_interested(job_id)
+    assert "artık başvuru kabul etmiyor" in tg.texts()
+    assert llm.calls == [] and db.get_job(job_id)["status"] == "skipped"
+    assert db.jobs_to_tailor() == []  # not retried later either
+
+
+def test_jobs_gone_from_a_company_board_are_closed(db, settings, monkeypatch):
+    from jobhunter.sources import ats
+
+    def board(*jobs):
+        return lambda companies: ([Job(source="lever:acme", external_id=t, title=t, company="Acme", url="u") for t in jobs], {})
+
+    monkeypatch.setattr(ats, "fetch_all", board("Backend Engineer", "AI Engineer"))
+    p = Pipeline(settings, db, llm=FakeLLM())
+    p.collect_ats()
+    monkeypatch.setattr(ats, "fetch_all", board("AI Engineer"))
+    p.collect_ats()
+    closed = {r["title"]: r["closed_at"] for r in db.conn.execute("SELECT title, closed_at FROM jobs")}
+    assert closed["Backend Engineer"] and not closed["AI Engineer"]
+
+
+def test_digest_skips_closed_jobs(db, settings, monkeypatch):
+    open_id = add_linkedin_job(db, title="Junior Backend Developer", ext="2000001", status=JobStatus.SCORED)
+    closed_id = add_linkedin_job(db, title="Junior AI Engineer", ext="2000002", status=JobStatus.SCORED)
+    for jid in (open_id, closed_id):
+        db.save_score(jid, make_score(80))
+    db.conn.execute("UPDATE jobs SET scored_at = '2026-01-01T00:00:00+00:00'")  # old: checked again
+    monkeypatch.setattr(linkedin, "fetch_many", lambda ids, **kw: {
+        i: linkedin.Posting("text", i == "2000002") for i in ids})
+    tg = FakeTelegram()
+    Pipeline(settings, db, llm=FakeLLM(), telegram=tg).digest()
+    assert "Junior Backend Developer" in tg.texts() and "Junior AI Engineer" not in tg.texts()
+    assert db.get_job(closed_id)["closed_at"]

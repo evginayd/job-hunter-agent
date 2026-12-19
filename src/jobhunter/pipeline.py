@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import anthropic
 import httpx
@@ -78,6 +78,12 @@ class Pipeline:
     def collect_ats(self) -> None:
         jobs, errors = ats.fetch_all(self.settings.companies)
         self._store(jobs)
+        by_source: dict[str, set[str]] = {}
+        for job in jobs:
+            by_source.setdefault(job.source, set()).add(job.fingerprint)
+        closed = sum(self.db.close_missing(source, seen) for source, seen in by_source.items())
+        if closed:
+            log.info("%d job(s) left their company's board: marked closed", closed)
         self.report.errors += [f"{name}: {err}" for name, err in errors.items()]
 
     def collect_gmail(self) -> None:
@@ -172,8 +178,29 @@ class Pipeline:
         log.info("Reading %d LinkedIn posting(s)...", len(rows))
         found = linkedin.fetch_many([r["external_id"] for r in rows])
         for row in rows:
-            if row["external_id"] in found:
-                self.db.set_description(row["id"], found[row["external_id"]])
+            posting = found.get(row["external_id"])
+            if posting is None:
+                continue
+            if posting.closed:  # no point scoring it
+                self.db.mark_closed(row["id"])
+                self.db.set_status(row["id"], JobStatus.FILTERED_OUT, "no longer accepting applications")
+            elif posting.text:
+                self.db.set_description(row["id"], posting.text)
+
+    def drop_closed(self, rows: list, limit: int) -> list:
+        """The first `limit` rows still open. LinkedIn jobs scored over 12 hours ago are checked again."""
+        stale_before = (datetime.now(timezone.utc) - timedelta(hours=12)).isoformat(timespec="seconds")
+        check = [r for r in rows[: limit * 2] if linkedin.is_linkedin_job(r["source"], r["external_id"])
+                 and (r["scored_at"] or "") < stale_before]
+        found = linkedin.fetch_many([r["external_id"] for r in check]) if check else {}
+        open_rows = []
+        for row in rows:
+            posting = found.get(row["external_id"]) if linkedin.is_linkedin_job(row["source"], row["external_id"]) else None
+            if posting is not None and posting.closed:
+                self.db.mark_closed(row["id"])
+                continue
+            open_rows.append(row)
+        return open_rows[:limit]
 
     def score_candidates(self) -> None:
         cfg = self.settings.section("scoring")
@@ -210,7 +237,7 @@ class Pipeline:
         # A title alone can't show the experience asked for; only clearly junior titles make it.
         junior_words = cfg.get("title_only_needs", [])
         rows = [r for r in rows if not is_title_only(r) or any(contains_term(normalize(r["title"]), w) for w in junior_words)]
-        rows = rows[:max_items]
+        rows = self.drop_closed(rows, max_items)
         if not rows:
             log.info("No new jobs above the threshold for the digest.")
             return
