@@ -15,13 +15,17 @@ Scoring guide (0-100):
 most must-have skills present.
 - 70-84: good fit with one or two gaps (a missing secondary skill, other Turkish city, \
 1-2 years experience asked but junior-friendly).
-- 50-69: plausible stretch (adjacent role, 2-3 years asked, notable skill gaps, abroad but relocation offered).
+- 50-69: plausible stretch (adjacent role, notable skill gaps, abroad but relocation offered).
 - 25-49: weak fit (mostly different stack, clearly mid-level, unrelated domain skills required).
 - 0-24: not a fit (senior/lead, non-software role, internship-only, location impossible).
 
 Considerations, in order of weight:
 1. Seniority: the candidate is a new graduate with internships and founding-team project work. \
-Postings asking 3+ years of professional experience are too_senior. 1-2 years is a stretch.
+Postings asking 3+ years of professional experience are too_senior: score at most 30. \
+2 years asked: stretch, at most 55. 1 year or "0-2 years": stretch, can still score well. \
+A line "Kıdem düzeyi"/"Seniority level" comes from LinkedIn: "Orta-Üst Düzey"/"Mid-Senior level", \
+"Direktör"/"Director" or "Yönetici"/"Executive" means the company expects experience: at most 55 \
+unless the text itself welcomes new graduates or juniors. "Giriş düzeyi"/"Entry level" is a good sign.
 2. Role area: follow the candidate's target role priority.
 3. Location: Istanbul > remote from Türkiye > other Turkish cities > abroad.
 4. Skills: count only skills that appear in the profile. Never assume skills the profile does not show.

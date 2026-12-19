@@ -4,7 +4,7 @@ A human-in-the-loop job hunting agent for junior software roles in Türkiye.
 
 Every morning it collects new postings, drops obvious mismatches for free, has Claude score the rest against my profile, and sends the best ones to Telegram with **👍 / 👎** buttons. It does the tedious part; I make the decisions.
 
-> Status: **Phases 1–4** done: discover → score → notify, tailored CVs, and tracking of company replies in Gmail. It runs from Windows Task Scheduler: a full run once a day after 11:00 (or when the PC is first on after that), and an hourly check of Telegram buttons.
+> Status: **Phases 1–4** done: discover → score → notify, tailored CVs, and tracking of company replies in Gmail. It runs as an always-on background process started by Windows Task Scheduler: Telegram buttons are handled at once, the full run happens once a day after 11:00, replies are checked every 30 minutes.
 
 ## How it works
 
@@ -24,6 +24,8 @@ Every morning it collects new postings, drops obvious mismatches for free, has C
 **Cheap by design.** A rule-based pre-filter (seniority words, role words, location; Turkish-character aware) removes ~85% of postings before any LLM call. Scoring uses Claude Haiku with structured outputs and a cached system prompt (the profile). Every call's tokens and cost are recorded; `jobhunter stats` shows the spend. A run costs fractions of a cent.
 
 **Private by default.** The profile, database, CVs and OAuth tokens live in `data/` (gitignored). Contact details in the profile are never sent to the model.
+
+**Descriptions, not just titles.** LinkedIn alert emails carry only a title, which hides the experience a job asks for. For jobs that pass the free title filter, the agent reads the posting's public LinkedIn page (no login, a few seconds apart, stops if LinkedIn refuses) for the description and LinkedIn's seniority label. On 18 postings first scored from the title alone, 14 turned out to ask for experience. Postings whose text can't be read reach the digest only if the title says junior.
 
 **Honest scoring.** The rubric tells the model to count only skills that appear in the profile, to cap title-only postings, and to explain each score in one or two sentences.
 

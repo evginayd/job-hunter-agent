@@ -20,6 +20,7 @@ from jobhunter.db import Database, now_iso, score_from_row
 from jobhunter.llm import LLM, LLMError, LLMNotConfigured
 from jobhunter.models import JobStatus
 from jobhunter.profile import load_profile
+from jobhunter.sources import linkedin
 from jobhunter.render import PdfError, find_browser, render_pdf
 from jobhunter.tailoring import TailorResult, choose_language, tailor
 from jobhunter.telegram import Event, Telegram
@@ -92,6 +93,11 @@ class ApplicationService:
         row = self.db.get_job(job_id)
         if row is None:
             return
+        if not (row["description"] or "").strip() and linkedin.is_linkedin_job(row["source"], row["external_id"]):
+            text = linkedin.fetch_many([row["external_id"]]).get(row["external_id"], "")
+            if text:
+                self.db.set_description(job_id, text)
+                row = self.db.get_job(job_id)
         if not (row["description"] or "").strip():
             self.ask_for_posting(job_id)
             return

@@ -89,6 +89,8 @@ digest:
   # so they need a lower bar to ever reach the digest.
   min_score_title_only: 50
   max_items: 10
+  # Postings with no description (it couldn't be read) are sent only if the title says junior.
+  title_only_needs: [junior, jr, new grad, yeni mezun, entry level, graduate, genc yetenek, talent program]
 
 gmail:
   # Job-alert emails only. Add senders as you set up alerts on new sites.
@@ -101,6 +103,13 @@ gmail:
     OR techcareer.net OR secretcv.com OR yenibiris.com)
     OR (from:messages-noreply@linkedin.com subject:"işe alım"))
   max_messages: 40
+
+linkedin:
+  # LinkedIn alert emails have only the title. The agent reads each posting's public page (no login,
+  # no account) for the description and LinkedIn's seniority label, a few seconds apart, only for
+  # jobs that passed the title filter. If LinkedIn refuses, it stops for that run and uses the title.
+  read_descriptions: true
+  max_per_run: 40
 
 tailoring:
   # After 👍: a tailored one-page CV (PDF, your design) + cover letter, checked against data/profile.yaml.

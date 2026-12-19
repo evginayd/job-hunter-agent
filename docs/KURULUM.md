@@ -112,29 +112,26 @@ Bir şirketin kariyer sayfası `jobs.lever.co/xyz`, `boards.greenhouse.io/xyz`, 
 
 Sonuç çıkarsa şirketi `config\companies.yaml` dosyasına ekle.
 
-## 7. Her gün otomatik çalıştır (Windows)
+## 7. Otomatik çalışma (Windows)
 
-Görev, 11:00'den itibaren 12 saat boyunca her saat başı ve oturum açtıktan 3 dakika sonra `run --daily` komutunu çalıştırır, pencere açmaz:
+Ajan, oturum açtığında arka planda pencere açmadan başlar ve bilgisayar açık olduğu sürece çalışır:
 
-- **Tam çalışma günde bir kez yapılır:** saat 11:00'i geçtikten sonra bilgisayarın ilk açık olduğu anda. Bilgisayarı 13:00'te açarsan özet 13:03 civarında gelir.
-- **Diğer saatlerde ajan sadece Telegram'ı kontrol eder.** Bastığın 👍'nın CV'si en geç bir saat içinde gelir.
-- Saati değiştirmek için `config\settings.yaml` → `schedule.daily_at`.
+- **Telegram butonları ve yapıştırdığın metinler anında işlenir.** 👍'ya basınca CV birkaç dakika içinde gelir.
+- **Günlük çalışma** (ilanları topla, puanla, özet gönder) günde bir kez yapılır: saat 11:00'i geçtikten sonra bilgisayarın ilk açık olduğu anda. Saat `config\settings.yaml` → `schedule.daily_at`.
+- **Şirket cevapları** 30 dakikada bir kontrol edilir.
+- Ajan durursa görev onu 30 dakika içinde yeniden başlatır. Aynı anda iki ajan çalışmaz.
 
 Görevi oluşturmak için PowerShell'de (yönetici gerekmez):
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute "C:\Users\Evgin\repos\job_hunter_agent\.venv\Scripts\pythonw.exe" -Argument "-m jobhunter run --daily" -WorkingDirectory "C:\Users\Evgin\repos\job_hunter_agent"
-$hourly = New-ScheduledTaskTrigger -Daily -At "11:00"
-$hourly.Repetition = (New-ScheduledTaskTrigger -Once -At "11:00" -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Hours 12)).Repetition
+$action = New-ScheduledTaskAction -Execute "C:\Users\Evgin\repos\job_hunter_agent\.venv\Scripts\pythonw.exe" -Argument "-m jobhunter bot" -WorkingDirectory "C:\Users\Evgin\repos\job_hunter_agent"
 $logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-$logon.Delay = "PT3M"
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName "jobhunter" -Action $action -Trigger @($hourly, $logon) -Settings $settings -Force
+$logon.Delay = "PT1M"
+$keepalive = New-ScheduledTaskTrigger -Daily -At "00:00"
+$keepalive.Repetition = (New-ScheduledTaskTrigger -Once -At "00:00" -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 1)).Repetition
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName "jobhunter" -Action $action -Trigger @($logon, $keepalive) -Settings $settings -Force
 ```
 
-- Görev sadece oturumun açıkken çalışır.
 - Loglar `data\jobhunter.log` dosyasına yazılır.
-- Hemen denemek için: `Start-ScheduledTask -TaskName "jobhunter"`
-- Görevi silmek için: `Unregister-ScheduledTask -TaskName "jobhunter" -Confirm:$false`
-
-Butonlara anında cevap istersen bir terminalde `.venv\Scripts\python -m jobhunter bot` komutunu açık bırak.
+- Durdurmak için: `Stop-ScheduledTask -TaskName "jobhunter"`, silmek için: `Unregister-ScheduledTask -TaskName "jobhunter" -Confirm:$false`

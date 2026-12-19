@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import html
 import logging
 import sys
 import time
@@ -51,11 +52,33 @@ def cmd_run(args, settings: Settings, db: Database) -> int:
     return 0
 
 
+def single_instance(data_dir):
+    """Hold a lock file while the bot runs, so two bots never fight over Telegram. None if taken."""
+    f = open(data_dir / "bot.lock", "a+")
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 def cmd_bot(args, settings: Settings, db: Database) -> int:
+    """The always-on agent: Telegram buttons at once, the daily run once a day, replies every 30 min."""
     tg = _telegram(settings)
     if tg is None:
         print("Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env first.")
         return 1
+    lock = single_instance(settings.data_dir)
+    if lock is None:
+        logging.info("Another bot is already running; exiting.")
+        return 0
     pipeline = Pipeline(settings, db, telegram=tg)
     try:
         tg.call("setMyCommands", commands=BOT_COMMANDS)
@@ -66,11 +89,25 @@ def cmd_bot(args, settings: Settings, db: Database) -> int:
     every = 60 * float(tracking.get("check_every_minutes", 30)) if tracking.get("enabled", True) else None
     last_check = 0.0
     failures = 0
+    next_daily_try = 0.0
     print("Listening for Telegram buttons and messages (Ctrl+C to stop)...")
     if every:
         print(f"Checking Gmail for replies every {every / 60:g} minutes.")
     while True:
         try:
+            if time.monotonic() >= next_daily_try and daily_run_due(settings, db):
+                try:
+                    report = Pipeline(settings, db, telegram=tg).run()
+                    db.set_meta("last_daily_run", datetime.now().date().isoformat())
+                    logging.info("Daily run done. %s", report.summary().replace("\n", " | "))
+                    last_check = time.monotonic()  # the run just checked replies
+                except Exception as exc:  # try again in 30 minutes, and say so
+                    logging.exception("Daily run failed")
+                    next_daily_try = time.monotonic() + 1800
+                    try:
+                        tg.send(f"⚠️ Günlük çalışma hata verdi, 30 dakika sonra tekrar denenecek: {html.escape(str(exc)[:200])}")
+                    except Exception:
+                        pass
             if every and time.monotonic() - last_check >= every:
                 last_check = time.monotonic()
                 pipeline.track_replies()

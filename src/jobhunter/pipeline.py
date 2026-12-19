@@ -12,17 +12,23 @@ import httpx
 
 from jobhunter.applications import ApplicationService
 from jobhunter.config import Settings
-from jobhunter.db import Database, now_iso
+from jobhunter.db import Database, now_iso, score_from_row
 from jobhunter.filters import prefilter
 from jobhunter.llm import LLM, LLMError, LLMNotConfigured
 from jobhunter.models import Job, JobStatus
 from jobhunter.profile import load_profile, render_profile
 from jobhunter.scoring import build_system_prompt, score_job
-from jobhunter.sources import ats, gmail_alerts
+from jobhunter.sources import ats, gmail_alerts, linkedin
+from jobhunter.text import contains_term, normalize
 from jobhunter.telegram import Telegram, format_job, handle_updates, send_digest
 from jobhunter.tracking import ReplyTracker
 
 log = logging.getLogger(__name__)
+
+
+def is_title_only(row) -> bool:
+    score = score_from_row(row)
+    return score is not None and score.info_level.value == "title_only"
 
 
 @dataclass
@@ -142,6 +148,7 @@ class Pipeline:
                 self.report.filtered_out += 1
 
     def enrich_candidates(self) -> None:
+        self.enrich_linkedin()
         rows = [r for r in self.db.jobs_with_status(JobStatus.CANDIDATE) if r["detail_url"] and not r["description"]]
         if not rows:
             return
@@ -151,6 +158,22 @@ class Pipeline:
                     self.db.set_description(row["id"], ats.enrich_job(client, row["detail_url"]))
                 except Exception as exc:
                     log.warning("Could not fetch details for %s: %s", row["title"], exc)
+
+    def enrich_linkedin(self) -> None:
+        """LinkedIn alerts carry only a title: read each posting's public page before scoring."""
+        cfg = self.settings.section("linkedin")
+        if not cfg.get("read_descriptions", True):
+            return
+        rows = [r for r in self.db.jobs_with_status(JobStatus.CANDIDATE)
+                if not r["description"] and linkedin.is_linkedin_job(r["source"], r["external_id"])]
+        rows = rows[: int(cfg.get("max_per_run", 40))]
+        if not rows:
+            return
+        log.info("Reading %d LinkedIn posting(s)...", len(rows))
+        found = linkedin.fetch_many([r["external_id"] for r in rows])
+        for row in rows:
+            if row["external_id"] in found:
+                self.db.set_description(row["id"], found[row["external_id"]])
 
     def score_candidates(self) -> None:
         cfg = self.settings.section("scoring")
@@ -182,7 +205,12 @@ class Pipeline:
         cfg = self.settings.section("digest")
         min_score = int(cfg.get("min_score", 60))
         min_title_only = int(cfg.get("min_score_title_only", min_score))
-        rows = self.db.digest_candidates(min_score, int(cfg.get("max_items", 10)), min_title_only)
+        max_items = int(cfg.get("max_items", 10))
+        rows = self.db.digest_candidates(min_score, max_items * 5, min_title_only)
+        # A title alone can't show the experience asked for; only clearly junior titles make it.
+        junior_words = cfg.get("title_only_needs", [])
+        rows = [r for r in rows if not is_title_only(r) or any(contains_term(normalize(r["title"]), w) for w in junior_words)]
+        rows = rows[:max_items]
         if not rows:
             log.info("No new jobs above the threshold for the digest.")
             return
