@@ -122,3 +122,9 @@ tracking:
   model: claude-haiku-5-5
   effort: medium
   check_every_minutes: 30   # how often `jobhunter bot` checks; the daily run always checks once
+
+schedule:
+  # The Windows task calls `run --daily` every hour from 11:00 and when you log on. The full run
+  # (collect, score, digest, replies) happens once a day, the first time the computer is on after
+  # this time; the other calls only handle your Telegram buttons, so a 👍 gets its CV within the hour.
+  daily_at: "11:00"

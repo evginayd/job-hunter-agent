@@ -114,20 +114,27 @@ Sonuç çıkarsa şirketi `config\companies.yaml` dosyasına ekle.
 
 ## 7. Her gün otomatik çalıştır (Windows)
 
-Ajan her gün 11:00'de, pencere açmadan çalışır. Görevi oluşturmak için PowerShell'de (yönetici gerekmez):
+Görev, 11:00'den itibaren 12 saat boyunca her saat başı ve oturum açtıktan 3 dakika sonra `run --daily` komutunu çalıştırır, pencere açmaz:
+
+- **Tam çalışma günde bir kez yapılır:** saat 11:00'i geçtikten sonra bilgisayarın ilk açık olduğu anda. Bilgisayarı 13:00'te açarsan özet 13:03 civarında gelir.
+- **Diğer saatlerde ajan sadece Telegram'ı kontrol eder.** Bastığın 👍'nın CV'si en geç bir saat içinde gelir.
+- Saati değiştirmek için `config\settings.yaml` → `schedule.daily_at`.
+
+Görevi oluşturmak için PowerShell'de (yönetici gerekmez):
 
 ```powershell
-$action = New-ScheduledTaskAction -Execute "C:\Users\Evgin\repos\job_hunter_agent\.venv\Scripts\pythonw.exe" -Argument "-m jobhunter run" -WorkingDirectory "C:\Users\Evgin\repos\job_hunter_agent"
-$trigger = New-ScheduledTaskTrigger -Daily -At "11:00"
+$action = New-ScheduledTaskAction -Execute "C:\Users\Evgin\repos\job_hunter_agent\.venv\Scripts\pythonw.exe" -Argument "-m jobhunter run --daily" -WorkingDirectory "C:\Users\Evgin\repos\job_hunter_agent"
+$hourly = New-ScheduledTaskTrigger -Daily -At "11:00"
+$hourly.Repetition = (New-ScheduledTaskTrigger -Once -At "11:00" -RepetitionInterval (New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Hours 12)).Repetition
+$logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$logon.Delay = "PT3M"
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 1) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName "jobhunter" -Action $action -Trigger $trigger -Settings $settings
+Register-ScheduledTask -TaskName "jobhunter" -Action $action -Trigger @($hourly, $logon) -Settings $settings -Force
 ```
 
-- Bilgisayar 11:00'de kapalıysa veya uykudaysa, açıp oturum açtığında kaçırılan çalıştırma hemen yapılır.
 - Görev sadece oturumun açıkken çalışır.
 - Loglar `data\jobhunter.log` dosyasına yazılır.
 - Hemen denemek için: `Start-ScheduledTask -TaskName "jobhunter"`
-- Saati değiştirmek için: `Set-ScheduledTask -TaskName "jobhunter" -Trigger (New-ScheduledTaskTrigger -Daily -At "09:00")`
 - Görevi silmek için: `Unregister-ScheduledTask -TaskName "jobhunter" -Confirm:$false`
 
-Buton basışları ve yapıştırdığın ilan metinleri bir sonraki çalıştırmada işlenir (Telegram bunları 24 saat saklar). Anında işlenmesini istersen bir terminalde `.venv\Scripts\python -m jobhunter bot` komutunu açık bırak.
+Butonlara anında cevap istersen bir terminalde `.venv\Scripts\python -m jobhunter bot` komutunu açık bırak.

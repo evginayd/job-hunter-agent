@@ -117,3 +117,24 @@ def test_quiet_day_note_is_skipped_when_something_was_sent(db, settings):
     p.quiet_day_note()
     assert tg.sent == []
     Pipeline(settings, db, llm=FakeLLM(), telegram=None).quiet_day_note()  # no Telegram: no crash
+
+
+def test_unreachable_telegram_is_reported_so_the_bot_can_back_off(db, settings):
+    class Offline(FakeTelegram):
+        def call(self, method, **params):
+            raise OSError("getaddrinfo failed")
+
+    assert Pipeline(settings, db, llm=FakeLLM(), telegram=Offline()).sync_decisions() == -1
+
+
+
+def test_daily_run_is_due_once_after_the_set_time(db, settings):
+    from datetime import datetime
+
+    from jobhunter.cli import daily_run_due
+
+    assert not daily_run_due(settings, db, datetime(2026, 12, 19, 9, 30))   # too early
+    assert daily_run_due(settings, db, datetime(2026, 12, 19, 13, 5))       # PC turned on late
+    db.set_meta("last_daily_run", "2026-12-19")
+    assert not daily_run_due(settings, db, datetime(2026, 12, 19, 15, 0))   # already ran today
+    assert daily_run_due(settings, db, datetime(2026, 12, 20, 11, 0))       # next day

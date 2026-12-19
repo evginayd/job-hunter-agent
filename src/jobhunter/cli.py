@@ -6,6 +6,7 @@ import argparse
 import logging
 import sys
 import time
+from datetime import datetime
 
 from jobhunter.config import Settings, load_settings
 from jobhunter.db import Database, score_from_row
@@ -23,11 +24,29 @@ def _telegram(settings: Settings, require_chat: bool = True) -> Telegram | None:
     return Telegram(settings.telegram_token, settings.telegram_chat_id)
 
 
+def daily_run_due(settings: Settings, db: Database, now: datetime | None = None) -> bool:
+    """The full daily run is due once a day, at or after schedule.daily_at (local time)."""
+    now = now or datetime.now()
+    hour, minute = (int(x) for x in str(settings.section("schedule").get("daily_at", "11:00")).split(":"))
+    if (now.hour, now.minute) < (hour, minute):
+        return False
+    return db.get_meta("last_daily_run") != now.date().isoformat()
+
+
 def cmd_run(args, settings: Settings, db: Database) -> int:
     tg = None if args.no_notify else _telegram(settings)
-    report = Pipeline(settings, db, telegram=tg).run(
-        use_ats=not args.skip_ats, use_gmail=not args.skip_gmail, notify=not args.no_notify
-    )
+    pipeline = Pipeline(settings, db, telegram=tg)
+    if args.daily and not daily_run_due(settings, db):
+        # The scheduler calls this every hour and at logon. Between full runs only the cheap part
+        # runs: your Telegram buttons and pasted postings are handled (👍 -> CV within the hour).
+        n = pipeline.sync_decisions()
+        if tg is not None and n >= 0:
+            pipeline.applications.prepare_pending()
+        logging.info("Daily run already done or not due yet; handled %d Telegram event(s).", max(n, 0))
+        return 0
+    report = pipeline.run(use_ats=not args.skip_ats, use_gmail=not args.skip_gmail, notify=not args.no_notify)
+    if not args.no_notify:
+        db.set_meta("last_daily_run", datetime.now().date().isoformat())
     print("\n" + report.summary())
     return 0
 
@@ -46,6 +65,7 @@ def cmd_bot(args, settings: Settings, db: Database) -> int:
     tracking = settings.section("tracking")
     every = 60 * float(tracking.get("check_every_minutes", 30)) if tracking.get("enabled", True) else None
     last_check = 0.0
+    failures = 0
     print("Listening for Telegram buttons and messages (Ctrl+C to stop)...")
     if every:
         print(f"Checking Gmail for replies every {every / 60:g} minutes.")
@@ -55,6 +75,11 @@ def cmd_bot(args, settings: Settings, db: Database) -> int:
                 last_check = time.monotonic()
                 pipeline.track_replies()
             n = pipeline.sync_decisions(timeout=30)
+            if n < 0:  # offline or Telegram down: wait longer each time, up to 5 minutes
+                failures += 1
+                time.sleep(min(300, 10 * 2 ** min(failures - 1, 5)))
+                continue
+            failures = 0
             if n:
                 print(f"Handled {n} event(s).")
         except KeyboardInterrupt:
@@ -155,6 +180,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--skip-ats", action="store_true", help="don't check company boards")
     r.add_argument("--skip-gmail", action="store_true", help="don't read job-alert emails")
     r.add_argument("--no-notify", action="store_true", help="don't send the digest")
+    r.add_argument("--daily", action="store_true",
+                   help="for the scheduler: full run once a day after schedule.daily_at, otherwise only Telegram")
     r.set_defaults(func=cmd_run)
 
     sub.add_parser("bot", help="keep listening to Telegram: buttons, pasted postings, CV tailoring").set_defaults(func=cmd_bot)

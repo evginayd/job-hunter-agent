@@ -4,7 +4,7 @@ A human-in-the-loop job hunting agent for junior software roles in Türkiye.
 
 Every morning it collects new postings, drops obvious mismatches for free, has Claude score the rest against my profile, and sends the best ones to Telegram with **👍 / 👎** buttons. It does the tedious part; I make the decisions.
 
-> Status: **Phases 1–4** done: discover → score → notify, tailored CVs, and tracking of company replies in Gmail. It runs once a day from Windows Task Scheduler.
+> Status: **Phases 1–4** done: discover → score → notify, tailored CVs, and tracking of company replies in Gmail. It runs from Windows Task Scheduler: a full run once a day after 11:00 (or when the PC is first on after that), and an hourly check of Telegram buttons.
 
 ## How it works
 

@@ -208,14 +208,16 @@ class Pipeline:
             log.error("Could not send alert to Telegram: %s", exc)
 
     def sync_decisions(self, timeout: int = 0) -> int:
-        """Record your Telegram decisions and act on them (👍 -> tailored CV). Returns events handled."""
+        """Record your Telegram decisions and act on them (👍 -> tailored CV).
+
+        Returns the number of events handled, or -1 if Telegram could not be reached."""
         if self.telegram is None:
             return 0
         try:
             events = handle_updates(self.telegram, self.db, timeout=timeout)
         except Exception as exc:
             log.warning("Could not read Telegram decisions: %s", exc)
-            return 0
+            return -1
         self.report.decisions_recorded += sum(1 for e in events if e.kind == "button")
         self.applications.handle(events)
         for event in events:
