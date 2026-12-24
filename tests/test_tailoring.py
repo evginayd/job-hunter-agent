@@ -154,6 +154,37 @@ def test_real_pdf_fits_one_page(profile, tmp_path):
     assert html_to_pdf(html_path, tmp_path / "cv.pdf", browser) == 1
 
 
+def test_long_headline_stays_clear_of_the_photo(profile, tmp_path):
+    from pypdf import PdfReader
+
+    try:
+        browser = find_browser()
+    except PdfError:
+        pytest.skip("no Edge/Chrome on this machine")
+    photo = tmp_path / "photo.svg"
+    photo.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80"/></svg>')
+    cv = good_cv()
+    cv.headline = "Software Engineer | Full-Stack Web and Mobile Applications (React, FastAPI, .NET) and more"
+    html_path = tmp_path / "cv.html"
+    html_path.write_text(render_html(profile, cv, "en", photo.as_uri()), encoding="utf-8")
+    assert html_to_pdf(html_path, tmp_path / "cv.pdf", browser) == 1
+
+    page = PdfReader(str(tmp_path / "cv.pdf")).pages[0]
+    starts = []
+
+    def visit(text, cm, tm, font, size):
+        if text.strip():
+            x = tm[4] * cm[0] + tm[5] * cm[2] + cm[4]
+            y = tm[4] * cm[1] + tm[5] * cm[3] + cm[5]
+            starts.append((x, y, text))
+
+    page.extract_text(visitor_text=visit)
+    photo_right, photo_bottom = 42.7 + 79.5, float(page.mediabox.height) - 31.5 - 79.5
+    beside = [s for s in starts if s[1] > photo_bottom]
+    assert any("Software" in text for _, _, text in beside)
+    assert all(x > photo_right for x, _, _ in beside), beside
+
+
 # --- Telegram flow after 👍 ------------------------------------------------------------
 
 @pytest.fixture

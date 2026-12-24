@@ -30,9 +30,11 @@ CSS = """
   }
   a { color: #1f4fae; text-decoration: none; }
   header { text-align: center; min-height: 80pt; }
+  /* Room for the photo on the left, mirrored on the right so the text stays centred. */
+  header.with-photo { padding: 0 86pt; }
   header img { position: absolute; left: 42.7pt; top: 31.5pt; width: 79.5pt; height: 79.5pt; border-radius: 50%; }
   h1 { font-size: 24pt; font-weight: 700; line-height: 1; letter-spacing: 0.2pt; }
-  .title { font-size: 11.5pt; color: #555; margin-top: 3pt; }
+  .title { font-size: 11.5pt; color: #555; margin-top: 3pt; line-height: 1.15; text-wrap: balance; }
   .contact { font-size: 9.19pt; color: #333; margin-top: 3pt; line-height: 1.38; }
   h2 {
     font-size: 11.5pt; font-weight: 700; color: #1d3a73; text-transform: uppercase;
@@ -126,7 +128,7 @@ def render_html(profile: Profile, cv: TailoredCV, lang: str, photo_uri: str | No
 <style>{CSS}</style>
 </head>
 <body>
-<header>
+<header{' class="with-photo"' if photo_uri else ''}>
 {photo}  <h1>{html.escape(profile.name)}</h1>
   <div class="title">{inline(cv.headline)}</div>
   <div class="contact">

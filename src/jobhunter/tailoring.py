@@ -82,8 +82,8 @@ CV rules
    230 characters. Order entries and bullets by relevance to the posting.
 3. sections_order: "projects_first" when the projects match the posting better than the jobs do (common for
    AI/LLM roles), otherwise "experience_first".
-4. Headline: one line in the style of the headlines used before, focused on the area of this posting that the
-   profile actually supports. Never "Senior", "Lead" or a level the profile doesn't show.
+4. Headline: one line of at most 65 characters in the style of the headlines used before, focused on the area of
+   this posting that the profile actually supports. Never "Senior", "Lead" or a level the profile doesn't show.
 5. Summary: 2-3 sentences, under 420 characters, built from profile facts, aimed at this role type. No company
    name, no buzzwords, no claims of years of experience.
 6. Skills: for each skill group keep the items relevant to the posting, most relevant first, copied verbatim.
